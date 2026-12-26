@@ -16,6 +16,9 @@ export const STATUS_FILTER_OPTIONS = ['PUBLISHED', 'DRAFT']
 
 export function formatJaDate(iso: string | null | undefined): string {
   if (!iso) return '—'
+  // A plain date ("2026-12-22") is that calendar day everywhere, not UTC midnight.
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (day) return `${Number(day[1])}年${Number(day[2])}月${Number(day[3])}日`
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
@@ -101,6 +104,10 @@ export function explainWorkflowError(raw: unknown, fallback = 'エラーが発�
   }
 
   const rules: Array<[RegExp, string]> = [
+    [
+      /credit_balance_exhausted|insufficient_quota|no credits remaining|exceeded your current quota/i,
+      'OpenAIの利用残高（クレジット）がありません。OpenAIの管理画面で残高を追加してから、もう一度お試しください。',
+    ],
     [/Job timed out/i, '処理がタイムアウトしました。時間をおいて再試行してください。'],
     [/Incorrect email or password/i, 'メールアドレスまたはパスワードが正しくありません'],
     [/Inactive user/i, 'このアカウントは無効です'],

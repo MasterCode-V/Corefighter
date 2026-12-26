@@ -46,12 +46,16 @@ export default function ArticleListPage({
   stores,
   isAdmin,
   onCreate,
+  onNews,
+  onStaffBlog,
   onEdit,
 }: {
   token: string
   stores: Store[]
   isAdmin: boolean
   onCreate: () => void
+  onNews: () => void
+  onStaffBlog: () => void
   onEdit: (articleId: string) => void
 }) {
   const [draft, setDraft] = useState<Filters>(EMPTY)
@@ -156,6 +160,12 @@ export default function ArticleListPage({
   return (
     <>
       <div className="cf-topaction">
+        <button type="button" className="cf-btn cf-btn--outline" onClick={onNews}>
+          NEWS記事（建設中の建物）
+        </button>
+        <button type="button" className="cf-btn cf-btn--outline" onClick={onStaffBlog}>
+          スタッフブログ（写真から作成）
+        </button>
         <button type="button" className="cf-btn cf-btn--navy" onClick={onCreate}>
           <PlusIcon />
           新規記事を作成

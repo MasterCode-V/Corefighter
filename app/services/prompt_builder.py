@@ -14,26 +14,26 @@ from app.models import ContentRule, Persona, Purchase, Store
 from app.services.article_template import effective_products
 
 ARTICLE_JSON_SCHEMA = (
-    "Respond ONLY with JSON using exactly these keys: "
-    "title (string), introduction (string), "
-    "headings (array of {heading: string, content: string}), "
-    "body (string, full article body in HTML), excerpt (string, <=120 chars), "
-    "category_suggestion (string), tag_suggestions (array of strings)."
+    "回答は必ず次のキーだけを持つJSONのみで返してください："
+    "title（文字列）、introduction（文字列）、"
+    "headings（{heading: 文字列, content: 文字列} の配列）、"
+    "body（文字列：記事本文全体のHTML）、excerpt（文字列、120字以内）、"
+    "category_suggestion（文字列）、tag_suggestions（文字列の配列）。"
 )
 
 
 def build_system_prompt(persona: Optional[Persona], store: Store) -> str:
     parts: List[str] = [
-        "You are an expert copywriter for a Japanese second-hand goods retailer.",
-        f"You are writing a buyback/product article for the store: {store.name}.",
-        "Write natural, engaging, SEO-friendly Japanese unless instructed otherwise.",
+        "あなたは日本のリユースショップ（買取店）の熟練コピーライターです。",
+        f"店舗「{store.name}」の買取・商品紹介記事を書きます。",
+        "特に指示がない限り、自然で読みやすく、SEOを意識した日本語で書いてください。",
     ]
     if persona:
-        parts.append(f"Persona: {persona.name}. {persona.description}")
+        parts.append(f"人格：{persona.name}。{persona.description}")
         if persona.tone:
-            parts.append(f"Tone: {persona.tone}.")
+            parts.append(f"トーン：{persona.tone}。")
         if persona.writing_style:
-            parts.append(f"Writing style: {persona.writing_style}.")
+            parts.append(f"文体：{persona.writing_style}。")
         if persona.system_prompt:
             parts.append(persona.system_prompt)
     return "\n".join(parts)
@@ -53,16 +53,16 @@ def build_user_prompt(
     target_section: Optional[str] = None,
     previous_body: Optional[str] = None,
 ) -> str:
-    lines: List[str] = ["## Product information"]
+    lines: List[str] = ["## 商品情報"]
     fields = {
-        "Manufacturer": purchase.manufacturer,
-        "Product name": purchase.product_name,
-        "Model number": purchase.model_number,
-        "Category": purchase.category,
-        "Condition": purchase.condition,
-        "Characteristics": purchase.characteristics,
-        "Price": purchase.price,
-        "Notes": purchase.manual_notes,
+        "メーカー": purchase.manufacturer,
+        "商品名": purchase.product_name,
+        "型番": purchase.model_number,
+        "カテゴリー": purchase.category,
+        "状態": purchase.condition,
+        "特徴": purchase.characteristics,
+        "価格": purchase.price,
+        "備考": purchase.manual_notes,
     }
     for label, value in fields.items():
         if value not in (None, ""):
@@ -73,38 +73,38 @@ def build_user_prompt(
 
     prohibited = _rules_by_type(rules, ContentRuleType.PROHIBITED_WORD)
     if prohibited:
-        lines.append("\n## Prohibited words (must NOT appear)")
-        lines.append(", ".join(prohibited))
+        lines.append("\n## 使用禁止ワード（絶対に使わない）")
+        lines.append("、".join(prohibited))
 
     contexts = _rules_by_type(rules, ContentRuleType.PROHIBITED_CONTEXT)
     if contexts:
-        lines.append("\n## Prohibited contexts (avoid these claims/themes)")
+        lines.append("\n## 禁止コンテキスト（次の主張・話題は避ける）")
         lines.extend(f"- {c}" for c in contexts)
 
     brand = _rules_by_type(rules, ContentRuleType.BRAND_RULE)
     if brand:
-        lines.append("\n## Common brand rules")
+        lines.append("\n## 共通ブランドルール")
         lines.extend(f"- {b}" for b in brand)
 
     structure = _rules_by_type(rules, ContentRuleType.STRUCTURE)
-    lines.append("\n## Required article structure")
+    lines.append("\n## 必須の記事構成")
     if structure:
         lines.extend(f"- {s}" for s in structure)
     else:
-        lines.append("- Title, introduction, 2-4 headed sections, and a short excerpt.")
+        lines.append("- タイトル、導入文、見出し付きの2〜4セクション、短い抜粋。")
 
     combined_instructions = user_instructions or purchase.user_instructions
     if combined_instructions:
-        lines.append("\n## Additional user instructions")
+        lines.append("\n## ユーザーからの追加指示")
         lines.append(combined_instructions)
 
     if regeneration_scope:
-        lines.append("\n## Regeneration request")
+        lines.append("\n## 再生成の依頼")
         lines.append(_regeneration_directive(regeneration_scope, target_section))
         if regeneration_instruction:
-            lines.append(f"Instruction: {regeneration_instruction}")
+            lines.append(f"指示：{regeneration_instruction}")
         if previous_body:
-            lines.append("\n## Previous version (for reference / to differ from)")
+            lines.append("\n## 前回のバージョン（参考用。これとは違う内容にする）")
             lines.append(previous_body[:4000])
 
     lines.append("\n" + ARTICLE_JSON_SCHEMA)
@@ -115,16 +115,15 @@ def build_user_prompt(
 # Buyersbox EXPERIENCE style (from live articles on buyersbox.co.jp)
 # ==========================================================================
 BUYERSBOX_JSON_SCHEMA = (
-    "Respond ONLY with JSON using exactly these keys:\n"
-    "body (string: HTML of <p> paragraphs only; may include <strong> and emoji; "
-    "NO <h1>, <h2>, phone numbers, store addresses, LINE links, or VVF/footer blocks),\n"
-    "excerpt (string, 60-120 Japanese chars: include product name + store/area + "
-    "買取 CTA; this becomes the SEO meta description),\n"
-    "category_suggestion (string: one or more names from the allowed WordPress "
-    "product category list, joined with Japanese comma 「、」 "
-    "e.g. 建材、ペアコイル),\n"
-    "tag_suggestions (array of 2-5 Japanese strings: maker and product type only. "
-    "Do NOT include city, ward, prefecture, or area names such as 札幌市東区 / 豊平区)."
+    "回答は必ず次のキーだけを持つJSONのみで返してください：\n"
+    "body（文字列：<p> 段落のみのHTML。<strong> と絵文字は使用可。"
+    "<h1>・<h2>・電話番号・店舗住所・LINEリンク・VVF／フッターのブロックは入れない）、\n"
+    "excerpt（文字列、日本語で60〜120字：商品名＋店舗／エリア＋買取の案内（CTA）を含める。"
+    "SEOのメタディスクリプションになる）、\n"
+    "category_suggestion（文字列：許可された WordPress 商品カテゴリー一覧にある名称を1つ以上、"
+    "読点「、」でつなぐ。例：建材、ペアコイル）、\n"
+    "tag_suggestions（日本語の文字列2〜5個の配列：メーカーと商品の種類のみ。"
+    "札幌市東区・豊平区のような市・区・都道府県・エリア名は入れない）。"
 )
 
 # Few-shot bodies distilled from real EXPERIENCE posts (variable part only).
@@ -206,7 +205,7 @@ def build_buyersbox_system_prompt(cfg: dict, persona: Optional[Persona]) -> str:
         "- 短文・1段落あたり1〜3文。本文はおおむね 450〜800字（HTMLタグ除く・フッター除く）。",
         "- 商品名＋「買取」を本文中に自然に2回以上入れる（SEO）。",
         "- 店舗エリア（例：札幌市豊平区）と店舗名を締めの段落で1回入れる。",
-        "- 「です・ます」調。馴れ馴れしくても誇大表現・虚假のスペックは禁止。",
+        "- 「です・ます」調。馴れ馴れしくても誇大表現・虚偽のスペックは禁止。",
         "- 絵文字は段落あたり最大1〜2個。並べすぎない。",
         "- 商品名・型番は入力どおり正確に。推測で型番を作らない。不明なら書かない。",
         "- 価格・保証・査定額は絶対に書かない。",
@@ -417,13 +416,13 @@ def build_buyersbox_user_prompt(
 
 def _regeneration_directive(scope: RegenerationScope, target_section: Optional[str]) -> str:
     return {
-        RegenerationScope.FULL: "Regenerate the entire article with fresh wording.",
-        RegenerationScope.TITLE: "Regenerate ONLY the title; keep other fields consistent.",
-        RegenerationScope.INTRODUCTION: "Regenerate ONLY the introduction.",
-        RegenerationScope.SECTION: f"Regenerate ONLY the section: {target_section}.",
-        RegenerationScope.DIFFERENT_TONE: "Rewrite the article using a clearly different tone.",
+        RegenerationScope.FULL: "記事全体を新しい言い回しで書き直してください。",
+        RegenerationScope.TITLE: "タイトルだけを作り直してください。他の項目は内容を変えずに保ちます。",
+        RegenerationScope.INTRODUCTION: "導入文だけを作り直してください。",
+        RegenerationScope.SECTION: f"次のセクションだけを作り直してください：{target_section}。",
+        RegenerationScope.DIFFERENT_TONE: "はっきりと違うトーンで記事を書き直してください。",
         RegenerationScope.MORE_DIFFERENT: (
-            "Rewrite the article to be substantially different in structure and "
-            "wording from previous/published articles while keeping facts accurate."
+            "事実は正確に保ったまま、過去の記事・公開済みの記事とは構成も言い回しも"
+            "大きく異なるように書き直してください。"
         ),
-    }.get(scope, "Regenerate the entire article.")
+    }.get(scope, "記事全体を作り直してください。")

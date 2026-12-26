@@ -7,6 +7,7 @@ from app.api.v1 import (
     dashboard,
     jobs,
     media,
+    news,
     personas,
     purchase_methods,
     purchases,
@@ -30,3 +31,4 @@ api_router.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 api_router.include_router(wordpress.router, prefix="/wordpress", tags=["wordpress"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
 api_router.include_router(media.router, prefix="/media", tags=["media"])
+api_router.include_router(news.router, prefix="/news", tags=["news"])

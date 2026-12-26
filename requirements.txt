@@ -29,12 +29,14 @@ bcrypt==4.2.1
 cryptography==44.0.0
 
 # ---- External integrations ----
-openai==1.59.6
+openai==1.109.1  # 1.66+ needed for Responses API web_search
 httpx==0.28.1
 tenacity==9.0.0
 
 # ---- Similarity / text processing ----
 rapidfuzz==3.11.0
+pypdf==6.21.4  # NEWS: read municipal PDF sources
+pillow==11.3.0  # staff blog: turn photos upright, remove location data, resize
 
 # ---- Utilities ----
 python-dateutil==2.9.0.post0

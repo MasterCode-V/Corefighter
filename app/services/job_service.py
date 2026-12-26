@@ -28,6 +28,11 @@ QUEUE_FOR_TYPE = {
     JobType.WORDPRESS_UPDATE: "wordpress",
     JobType.WORDPRESS_PUBLISH: "wordpress",
     JobType.WORDPRESS_SYNC: "wordpress",
+    JobType.NEWS_RESEARCH: "ai",
+    JobType.NEWS_ARTICLE: "ai",
+    JobType.NEWS_WORDPRESS: "wordpress",
+    JobType.NEWS_STOCK: "ai",
+    JobType.NEWS_STAFF_BLOG: "ai",
 }
 
 
@@ -68,7 +73,8 @@ async def retry_job(db: AsyncSession, arq: ArqRedis, job: Job) -> Job:
     """Manual retry (e.g. WordPress failure - workflow 14)."""
     job.status = JobStatus.QUEUED
     job.error = None
-    await db.flush()
+    # Commit first: the worker skips a delivery whose row does not say "waiting".
+    await db.commit()
     arq_job = await arq.enqueue_job("process_job", str(job.id))
     job.arq_job_id = arq_job.job_id if arq_job else None
     await db.commit()
