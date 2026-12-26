@@ -16,6 +16,9 @@ export const STATUS_FILTER_OPTIONS = ['PUBLISHED', 'DRAFT']
 
 export function formatJaDate(iso: string | null | undefined): string {
   if (!iso) return '—'
+  // A plain date ("2026-12-22") is that calendar day everywhere, not UTC midnight.
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (day) return `${Number(day[1])}年${Number(day[2])}月${Number(day[3])}日`
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
@@ -102,7 +105,7 @@ export function explainWorkflowError(raw: unknown, fallback = 'エラーが発�
 
   const rules: Array<[RegExp, string]> = [
     [
-      /insufficient_quota|credit_balance_exhausted|no credits remaining/i,
+      /insufficient_quota|credit_balance_exhausted|no credits remaining|exceeded your current quota/i,
       'AI（OpenAI）のAPI利用クレジットの残高が切れています。OpenAIの請求設定でクレジットを追加してから、再度お試しください。',
     ],
     [

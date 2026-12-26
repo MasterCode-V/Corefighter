@@ -5,6 +5,8 @@ type RichTextEditorProps = {
   onChange: (html: string) => void
   disabled?: boolean
   placeholder?: string
+  /** Called on the editor's content after each edit, before it is read. */
+  tidy?: (root: HTMLElement) => void
 }
 
 function exec(command: string, value?: string) {
@@ -16,6 +18,7 @@ export default function RichTextEditor({
   onChange,
   disabled,
   placeholder,
+  tidy,
 }: RichTextEditorProps) {
   const ref = useRef<HTMLDivElement>(null)
   const lastValue = useRef(value)
@@ -31,12 +34,13 @@ export default function RichTextEditor({
   const emitChange = useCallback(() => {
     const el = ref.current
     if (!el) return
+    tidy?.(el)
     const html = el.innerHTML
     if (html !== lastValue.current) {
       lastValue.current = html
       onChange(html)
     }
-  }, [onChange])
+  }, [onChange, tidy])
 
   function insertLink() {
     const url = window.prompt('リンクURLを入力')

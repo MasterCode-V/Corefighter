@@ -11,6 +11,7 @@ from app.models.embedding import PublishedCorpus, CorpusEmbedding
 from app.models.similarity import SimilarityResult
 from app.models.job import Job
 from app.models.log import ActivityLog
+from app.models.news import ConstructionProperty, NewsArticle, NewsPhotoPermission, NewsRun
 
 __all__ = [
     "Base",
@@ -31,4 +32,8 @@ __all__ = [
     "SimilarityResult",
     "Job",
     "ActivityLog",
+    "NewsRun",
+    "NewsArticle",
+    "ConstructionProperty",
+    "NewsPhotoPermission",
 ]

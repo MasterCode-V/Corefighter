@@ -17,6 +17,11 @@ import AdminPage from './pages/AdminPage'
 import ArticleListPage from './pages/ArticleListPage'
 import GeneratePage from './pages/GeneratePage'
 import LoginPage from './pages/LoginPage'
+import NewsArticlePage from './pages/NewsArticlePage'
+import NewsHistoryPage from './pages/NewsHistoryPage'
+import NewsPage from './pages/NewsPage'
+import StaffBlogArticlePage from './pages/StaffBlogArticlePage'
+import StaffBlogPage from './pages/StaffBlogPage'
 import OpsPanel from './OpsPanel'
 import { AppHeader, BackBar, Banner } from './ui/Layout'
 
@@ -132,6 +137,8 @@ export default function App() {
   const isAdmin = user.role === 'ADMIN'
   const accountLabel = `${user.full_name || user.email}・${roleLabel(user.role)}`
   const showBack = route.name !== 'articles'
+  const inNewsDetail = route.name === 'newsArticle' || route.name === 'newsHistory'
+  const inStaffDetail = route.name === 'newsStaffArticle'
 
   return (
     <>
@@ -145,7 +152,16 @@ export default function App() {
       />
 
       {showBack && (
-        <BackBar label="記事一覧へ戻る" onClick={() => navigate({ name: 'articles' })} />
+        <BackBar
+          label={
+            inNewsDetail ? 'NEWS記事の一覧へ戻る' : inStaffDetail ? 'スタッフブログの一覧へ戻る' : '記事一覧へ戻る'
+          }
+          onClick={() =>
+            navigate(
+              inNewsDetail ? { name: 'news' } : inStaffDetail ? { name: 'newsStaff' } : { name: 'articles' },
+            )
+          }
+        />
       )}
 
       {route.name === 'articles' && (
@@ -154,7 +170,61 @@ export default function App() {
           stores={stores}
           isAdmin={isAdmin}
           onCreate={() => navigate({ name: 'generate' })}
+          onNews={() => navigate({ name: 'news' })}
+          onStaffBlog={() => navigate({ name: 'newsStaff' })}
           onEdit={(articleId) => navigate({ name: 'generate', articleId })}
+        />
+      )}
+
+      {route.name === 'news' && (
+        <NewsPage
+          token={token}
+          stores={stores}
+          defaultStoreId={user.store_id}
+          onOpenArticle={(articleId) => navigate({ name: 'newsArticle', articleId })}
+          onOpenHistory={() => navigate({ name: 'newsHistory' })}
+        />
+      )}
+
+      {route.name === 'newsArticle' && (
+        <NewsArticlePage
+          key={route.articleId}
+          token={token}
+          stores={stores}
+          articleId={route.articleId}
+          canManage={user.role === 'ADMIN' || user.role === 'STORE_MANAGER'}
+          onBack={() => navigate({ name: 'news' })}
+          onOpenStaffBlog={(articleId) => navigate({ name: 'newsStaffArticle', articleId })}
+        />
+      )}
+
+      {route.name === 'newsStaff' && (
+        <StaffBlogPage
+          token={token}
+          stores={stores}
+          personas={personas}
+          defaultStoreId={user.store_id}
+          onOpenArticle={(articleId) => navigate({ name: 'newsStaffArticle', articleId })}
+        />
+      )}
+
+      {route.name === 'newsStaffArticle' && (
+        <StaffBlogArticlePage
+          key={route.articleId}
+          token={token}
+          stores={stores}
+          personas={personas}
+          articleId={route.articleId}
+          onBack={() => navigate({ name: 'newsStaff' })}
+          onOpenBuilding={(articleId) => navigate({ name: 'newsArticle', articleId })}
+        />
+      )}
+
+      {route.name === 'newsHistory' && (
+        <NewsHistoryPage
+          token={token}
+          canRelease={user.role === 'ADMIN' || user.role === 'STORE_MANAGER'}
+          onOpenArticle={(articleId) => navigate({ name: 'newsArticle', articleId })}
         />
       )}
 
