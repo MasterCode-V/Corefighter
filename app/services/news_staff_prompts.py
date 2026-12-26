@@ -818,6 +818,8 @@ def sample_blocks(article: str) -> list[dict]:
 def persona_style(persona) -> Optional[str]:
     """One of the three built-in personas, by the persona's name."""
     name = (getattr(persona, "name", "") or "")
+    if "ギャル男" in name:   # a young man with his own voice, not パワトレギャル
+        return None
     if "ギャル" in name:
         return "gal"
     if "おじさん" in name:
