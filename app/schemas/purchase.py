@@ -120,3 +120,16 @@ class PurchaseRead(BaseModel):
     updated_at: datetime
     images: List[PurchaseImageRead] = []
     products: List[ProductRead] = []
+
+
+class PurchaseStockResponse(BaseModel):
+    """Article shell created so analyzed purchase data appears in the list."""
+
+    article_id: uuid.UUID
+    purchase_id: uuid.UUID
+
+
+class GenerateArticleRequest(BaseModel):
+    """Optional body for article generation (staff free-text / topic flags)."""
+
+    user_instructions: Optional[str] = None

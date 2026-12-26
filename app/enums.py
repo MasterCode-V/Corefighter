@@ -62,6 +62,7 @@ class JobType(str, Enum):
     WORDPRESS_UPDATE = "WORDPRESS_UPDATE"
     WORDPRESS_PUBLISH = "WORDPRESS_PUBLISH"
     WORDPRESS_SYNC = "WORDPRESS_SYNC"
+    WORDPRESS_IMPORT = "WORDPRESS_IMPORT"
 
 
 class JobStatus(str, Enum):
@@ -97,6 +98,8 @@ class ContentRuleType(str, Enum):
     PROHIBITED_CONTEXT = "PROHIBITED_CONTEXT"
     BRAND_RULE = "BRAND_RULE"
     STRUCTURE = "STRUCTURE"
+    # Admin-managed rules applied to every persona (facts / must / must-not only).
+    COMMON_PROMPT = "COMMON_PROMPT"
 
 
 class LogLevel(str, Enum):

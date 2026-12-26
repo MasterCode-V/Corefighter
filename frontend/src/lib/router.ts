@@ -22,11 +22,29 @@ export function toHash(route: Route): string {
   return `#/${route.name}`
 }
 
+export function scrollPageToTop() {
+  const scroll = () => {
+    window.scrollTo(0, 0)
+    document.documentElement.scrollTop = 0
+    document.body.scrollTop = 0
+    document.documentElement.scrollLeft = 0
+    document.body.scrollLeft = 0
+  }
+  scroll()
+  requestAnimationFrame(scroll)
+  window.setTimeout(scroll, 0)
+  window.setTimeout(scroll, 50)
+  window.setTimeout(scroll, 200)
+}
+
 export function useRoute(): [Route, (route: Route) => void] {
   const [route, setRoute] = useState<Route>(() => parse(window.location.hash))
 
   useEffect(() => {
-    const onChange = () => setRoute(parse(window.location.hash))
+    const onChange = () => {
+      setRoute(parse(window.location.hash))
+      scrollPageToTop()
+    }
     window.addEventListener('hashchange', onChange)
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
@@ -35,6 +53,7 @@ export function useRoute(): [Route, (route: Route) => void] {
     const hash = toHash(next)
     if (window.location.hash === hash) {
       setRoute(parse(hash))
+      scrollPageToTop()
       return
     }
     window.location.hash = hash

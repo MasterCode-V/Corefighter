@@ -45,13 +45,36 @@ class OpenAIClient:
             "characteristics (array of short strings), and "
             "products (array). Each products item has: manufacturer, product_name, "
             "model_number, category, condition, quantity (integer), quantity_unit "
-            "(Japanese counter such as 点/台/本), characteristics (array of short strings). "
-            "If several DISTINCT products are visible, return one array item per "
-            "product. If only one product is visible, return a single-item array. "
-            "The top-level fields should describe the main/first product.\n"
+            "(Japanese counter such as 点/台/本/巻), characteristics (array of short strings). "
+            "CRITICAL — multiple products in one photo:\n"
+            "- If several DISTINCT products are visible, return ONE products[] item "
+            "for EACH. Never collapse them into a single item.\n"
+            "- Wire/cable size or core-count variants are DISTINCT products even when "
+            "the maker and product type look the same. Example: 2×1.6mm and 3×1.6mm "
+            "in the same image → two products[] items (both with maker + product name "
+            "+ size/spec + each quantity). Same for 2×2.0 / 3×2.0, VVF / VCTF / IV / CV "
+            "rolls side by side, etc.\n"
+            "- Read every label/print on every reel, box, or bundle. Count each variant "
+            "separately (quantity per variant).\n"
+            "- If only one product is visible, return a single-item products array.\n"
+            "- Top-level fields describe the first/main product; products[] must still "
+            "list every visible item.\n"
+            "- BAD (forbidden): one products[] row with product_name "
+            "\"VVFケーブル 2×1.6 / 3×1.6\" or quantity summed across sizes.\n"
+            "- GOOD example when two reels are visible:\n"
+            '  \"products\": [\n'
+            '    {\"manufacturer\":\"富士電線\",\"product_name\":\"VVFケーブル\",'
+            '\"model_number\":\"2×1.6mm\",\"category\":\"VVFケーブル\",'
+            '\"quantity\":1,\"quantity_unit\":\"巻\",\"characteristics\":[]},\n'
+            '    {\"manufacturer\":\"富士電線\",\"product_name\":\"VVFケーブル\",'
+            '\"model_number\":\"3×1.6mm\",\"category\":\"VVFケーブル\",'
+            '\"quantity\":1,\"quantity_unit\":\"巻\",\"characteristics\":[]}\n'
+            "  ]\n"
             "product_name and category MUST be Japanese (the article title and "
             "search keywords are Japanese): e.g. コンディショナー, 電動ドライバ, "
             "VVFケーブル — never the English word printed on the package. "
+            "Treat 電線 / VVFケーブル / VCTF / IV / CV / ケーブル as the same wire family "
+            "for category wording, but still split different sizes into separate products. "
             "Keep manufacturer and model_number exactly as printed."
         )
         if hint:

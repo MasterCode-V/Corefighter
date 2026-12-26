@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 
-from app.core.deps import CurrentUser, DBSession, require_manager
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids, require_manager
 from app.enums import ContentRuleType, UserRole
 from app.models import ContentRule
 from app.schemas.content_rule import ContentRuleCreate, ContentRuleRead, ContentRuleUpdate
@@ -26,10 +26,12 @@ async def list_rules(
         stmt = stmt.where(ContentRule.rule_type == rule_type)
     if store_id:
         stmt = stmt.where(or_(ContentRule.store_id.is_(None), ContentRule.store_id == store_id))
-    elif current_user.role != UserRole.ADMIN and current_user.store_id:
-        stmt = stmt.where(
-            or_(ContentRule.store_id.is_(None), ContentRule.store_id == current_user.store_id)
-        )
+    else:
+        allowed = accessible_store_ids(current_user)
+        if allowed is not None:
+            stmt = stmt.where(
+                or_(ContentRule.store_id.is_(None), ContentRule.store_id.in_(allowed))
+            )
     result = await db.execute(stmt.order_by(ContentRule.rule_type))
     return list(result.scalars().all())
 

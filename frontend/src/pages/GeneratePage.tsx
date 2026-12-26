@@ -11,11 +11,14 @@ import {
   getPurchase,
   getRelatedPosts,
   listArticles,
+  listSimilarityResults,
   listWordpressTags,
   pollJob,
   publishArticle,
   regenerateArticle,
+  savePurchaseStock,
   searchRelatedCandidates,
+  triggerSimilarityCheck,
   updateArticleTemplate,
   updatePurchase,
   updateRelatedPosts,
@@ -38,13 +41,18 @@ import {
   storeIdForMethod,
 } from '../lib/purchaseMethods'
 import { Banner, Stepper } from '../ui/Layout'
-import ArticleStep, { type ArticleEditState, type FooterEditState } from './generate/ArticleStep'
+import ArticleStep, {
+  type ArticleEditState,
+  type FooterEditState,
+  type HighSimilarityParagraph,
+} from './generate/ArticleStep'
 import BasicStep, { type BasicForm } from './generate/BasicStep'
 import DoneStep from './generate/DoneStep'
 import ReviewStep from './generate/ReviewStep'
 import {
   buildUserInstructions,
   emptyProduct,
+  parseUserInstructions,
   type ProductRow,
   type TopicId,
 } from './generate/types'
@@ -106,6 +114,12 @@ export default function GeneratePage({
   onOpenArticle: (articleId?: string) => void
 }) {
   const isAdmin = user.role === 'ADMIN'
+  const storeIds = user.store_ids?.length
+    ? user.store_ids
+    : user.store_id
+      ? [user.store_id]
+      : []
+  const canPickStore = isAdmin || storeIds.length !== 1
 
   const [step, setStep] = useState(0)
   const [storeId, setStoreId] = useState(user.store_id || '')
@@ -121,6 +135,9 @@ export default function GeneratePage({
 
   const [purchase, setPurchase] = useState<Purchase | null>(null)
   const [article, setArticle] = useState<Article | null>(null)
+  const [highSimilarityParagraphs, setHighSimilarityParagraphs] = useState<
+    HighSimilarityParagraph[]
+  >([])
   const [topicFlags, setTopicFlags] = useState<Record<string, boolean>>({})
   const [freeText, setFreeText] = useState('')
   const [edit, setEdit] = useState<ArticleEditState>({
@@ -187,6 +204,29 @@ export default function GeneratePage({
     })
   }, [])
 
+  const refreshSimilarityParagraphs = useCallback(
+    async (articleId: string) => {
+      try {
+        const rows = await listSimilarityResults(token, articleId)
+        const latest = rows[0]
+        const block = latest?.repeated_sections?.find(
+          (section) =>
+            typeof section === 'object' &&
+            section !== null &&
+            (section as { type?: string }).type === 'high_similarity_paragraphs',
+        ) as { paragraphs?: HighSimilarityParagraph[] } | undefined
+        setHighSimilarityParagraphs(block?.paragraphs || [])
+      } catch {
+        setHighSimilarityParagraphs([])
+      }
+    },
+    [token],
+  )
+
+  useEffect(() => {
+    if (article?.id && step === 2) void refreshSimilarityParagraphs(article.id)
+  }, [article?.id, article?.latest_similarity_score, step, refreshSimilarityParagraphs])
+
   const loadTemplate = useCallback(
     async (sid: string) => {
       if (!sid) return
@@ -209,16 +249,23 @@ export default function GeneratePage({
   const loadRelated = useCallback(
     async (loaded: Article) => {
       const manual = Array.isArray(loaded.related_posts) ? loaded.related_posts : []
-      if (manual.length) {
+      if (manual.length >= 4) {
         setRelatedManual(true)
         setRelated(manual.slice(0, 4))
         return
       }
-      setRelatedManual(false)
       try {
-        setRelated(await getRelatedPosts(token, loaded.id, 4))
+        const filled = await getRelatedPosts(token, loaded.id, 4)
+        if (manual.length) {
+          setRelatedManual(true)
+          setRelated(filled.length ? filled : manual.slice(0, 4))
+        } else {
+          setRelatedManual(false)
+          setRelated(filled)
+        }
       } catch {
-        setRelated([])
+        setRelatedManual(manual.length > 0)
+        setRelated(manual.slice(0, 4))
       }
     },
     [token],
@@ -271,7 +318,14 @@ export default function GeneratePage({
         })
         setProducts(rowsFromPurchase(p, []))
         setMainImages(p.images.filter((i) => i.image_type === 'ARTICLE'))
-        setStep(2)
+        const instructions = parseUserInstructions(p.user_instructions)
+        setTopicFlags(instructions.flags)
+        setFreeText(instructions.freeText)
+        if (loaded.current_version?.title) {
+          setStep(2)
+        } else {
+          setStep(1)
+        }
       } catch (err) {
         if (!cancelled) setError(explainWorkflowError(err, '記事の読み込みに失敗しました'))
       } finally {
@@ -466,13 +520,30 @@ export default function GeneratePage({
     [token, storeId, personaId, form, products, mainFiles, purchase, pushLog],
   )
 
-  async function saveDraft() {
+  async function saveDraft(fromReview = false) {
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      await syncPurchase()
-      setNotice('下書きを保存しました。あとから記事一覧の「編集」で再開できます。')
+      const fresh = await syncPurchase()
+      if (fromReview) {
+        const updated = await updatePurchase(token, fresh.id, {
+          persona_id: personaId || null,
+          purchase_date: form.purchase_date || undefined,
+          purchase_method: form.purchase_method || undefined,
+          purchase_area: form.purchase_area || undefined,
+          products: productsPayload(),
+          user_instructions: buildUserInstructions(topicFlags, freeText) || null,
+        })
+        setPurchase(updated)
+        setProducts((prev) => rowsFromPurchase(updated, prev))
+      }
+      await savePurchaseStock(token, fresh.id)
+      setNotice(
+        fromReview
+          ? '解析内容を在庫として保存しました。記事一覧の「編集」から記事生成を再開できます。'
+          : '下書きを保存しました。あとから記事一覧の「編集」で再開できます。',
+      )
     } catch (err) {
       setError(explainWorkflowError(err, '下書き保存に失敗しました'))
     } finally {
@@ -554,6 +625,7 @@ export default function GeneratePage({
     setGenerating(true)
     setStep(2)
     try {
+      const instructions = buildUserInstructions(topicFlags, freeText)
       await updatePurchase(token, purchase.id, {
         persona_id: personaId || null,
         purchase_date: form.purchase_date || undefined,
@@ -568,14 +640,11 @@ export default function GeneratePage({
           quantity: Number(p.quantity) > 0 ? Number(p.quantity) : 1,
           quantity_unit: p.quantity_unit.trim() || '点',
         })),
+        user_instructions: instructions || null,
       })
       pushLog('記事生成ジョブを開始しました')
       setJobStatus('QUEUED')
-      const { job_id } = await generateArticle(
-        token,
-        purchase.id,
-        buildUserInstructions(topicFlags, freeText),
-      )
+      const { job_id } = await generateArticle(token, purchase.id, instructions)
       const job = await pollJob(token, job_id, (j) => {
         setJobStatus(j.status)
         pushLog(`生成ジョブ: ${j.status}`)
@@ -641,7 +710,13 @@ export default function GeneratePage({
     }
     const updated = await editArticle(token, article.id, {
       title: edit.title,
-      body: edit.body,
+      // Bare Enter newlines become <br /> on the server; convert here so the
+      // textarea immediately matches what WordPress will receive.
+      body: edit.body
+        .replace(/<br\s*\/?>/gi, '<br />')
+        .replace(/<br \/>\s*(?:\r\n|\r|\n)/g, '<br />')
+        .replace(/(?:\r\n|\r|\n)\s*<br \/>/g, '<br />')
+        .replace(/\r\n|\r|\n/g, '<br />'),
       excerpt: edit.excerpt,
       category_suggestion: edit.category_suggestion || undefined,
       tag_suggestions: edit.tags
@@ -710,8 +785,35 @@ export default function GeneratePage({
     setError('')
     try {
       await persistArticle()
-      setNotice('記事を保存しました。')
       pushLog('記事を編集して新しいバージョンを作成しました')
+      setNotice('記事を保存しました。類似率を再チェックしています…')
+      try {
+        const { job_id } = await triggerSimilarityCheck(token, article.id)
+        const job = await pollJob(token, job_id, (j) => {
+          pushLog(`類似率チェック: ${j.status}`)
+        })
+        if (job.status === 'COMPLETED') {
+          const refreshed = await getArticle(token, article.id)
+          applyArticle(refreshed)
+          await refreshSimilarityParagraphs(article.id)
+          const score = refreshed.latest_similarity_score
+          setNotice(
+            score != null
+              ? `記事を保存し、類似率を更新しました（${Math.round(score * 100)}%）。`
+              : '記事を保存し、類似率チェックを完了しました。',
+          )
+        } else {
+          setNotice(
+            job.error
+              ? `記事は保存しましたが、類似率チェックに失敗しました：${job.error}`
+              : '記事は保存しましたが、類似率チェックが完了しませんでした。',
+          )
+        }
+      } catch (simErr) {
+        setNotice(
+          `記事は保存しましたが、類似率チェックに失敗しました：${explainWorkflowError(simErr, '不明なエラー')}`,
+        )
+      }
     } catch (err) {
       setError(explainWorkflowError(err, '編集の保存に失敗しました'))
     } finally {
@@ -719,19 +821,61 @@ export default function GeneratePage({
     }
   }
 
-  async function runRegenerate(instruction: string) {
+  async function runSimilarityCheck() {
+    if (!article) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      pushLog('類似率チェックを開始しました')
+      const { job_id } = await triggerSimilarityCheck(token, article.id)
+      const job = await pollJob(token, job_id, (j) => {
+        pushLog(`類似率チェック: ${j.status}`)
+      })
+      if (job.status !== 'COMPLETED') {
+        throw new Error(
+          job.error
+            ? `類似率チェックに失敗しました。理由：${job.error}`
+            : '類似率チェックに失敗しました。',
+        )
+      }
+      const refreshed = await getArticle(token, article.id)
+      applyArticle(refreshed)
+      await refreshSimilarityParagraphs(article.id)
+      const score = refreshed.latest_similarity_score
+      setNotice(
+        score != null
+          ? `類似率を更新しました（${Math.round(score * 100)}%）。`
+          : '類似率チェックが完了しました。',
+      )
+    } catch (err) {
+      setError(explainWorkflowError(err, '類似率チェックに失敗しました'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runRegenerate(instruction: string, options?: { scope?: string; target_section?: string }) {
     if (!article) return
     setBusy(true)
     setGenerating(true)
     setError('')
     try {
-      const { job_id } = await regenerateArticle(token, article.id, instruction || undefined)
+      await persistArticle()
+      const { job_id } = await regenerateArticle(
+        token,
+        article.id,
+        instruction || undefined,
+        options,
+      )
       const job = await pollJob(token, job_id, (j) => {
         setJobStatus(j.status)
         pushLog(`再生成ジョブ: ${j.status}`)
       })
       if (job.status !== 'COMPLETED') throw new Error(job.error || '再生成に失敗しました')
-      applyArticle(await getArticle(token, article.id))
+      const refreshed = await getArticle(token, article.id)
+      applyArticle(refreshed)
+      await refreshSimilarityParagraphs(article.id)
       setNotice('記事を再生成しました。')
     } catch (err) {
       setError(explainWorkflowError(err, '再生成に失敗しました'))
@@ -740,6 +884,14 @@ export default function GeneratePage({
       setBusy(false)
       setJobStatus('')
     }
+  }
+
+  async function runRegenerateParagraphs(indices: number[]) {
+    if (!indices.length) return
+    await runRegenerate(
+      '類似の高い段落のみ、言い回しと構成を大きく変えて書き換えてください。',
+      { scope: 'SECTION', target_section: indices.join(',') },
+    )
   }
 
   /** 下書き保存（WordPressに下書きとして送る）／公開（WordPressで公開する）。 */
@@ -819,7 +971,7 @@ export default function GeneratePage({
             mainFiles={mainFiles}
             mainImages={mainImages}
             busy={busy}
-            canPickStore={isAdmin || !user.store_id}
+            canPickStore={canPickStore}
             storeLocked={storeLocked}
             onStoreChange={setStoreId}
             onPersonaChange={setPersonaId}
@@ -834,7 +986,7 @@ export default function GeneratePage({
             onDetailAdd={addDetailFiles}
             onDetailRemoveFile={removeDetailFile}
             onAnalyze={runAnalyze}
-            onSaveDraft={saveDraft}
+            onSaveDraft={() => void saveDraft(false)}
           />
         )}
 
@@ -846,11 +998,14 @@ export default function GeneratePage({
             freeText={freeText}
             busy={busy}
             onProductChange={patchProduct}
+            onAddProduct={addProduct}
+            onRemoveProduct={removeProduct}
             onToggleTopic={(id: TopicId) =>
               setTopicFlags((prev) => ({ ...prev, [id]: !prev[id] }))
             }
             onFreeTextChange={setFreeText}
             onBack={() => setStep(0)}
+            onSaveDraft={() => void saveDraft(true)}
             onGenerate={runGenerate}
           />
         )}
@@ -882,7 +1037,10 @@ export default function GeneratePage({
             onSaveRelated={() => void saveRelatedSelection()}
             onClearRelatedManual={() => void clearRelatedManual()}
             onSave={saveEdit}
+            onSimilarityCheck={() => void runSimilarityCheck()}
             onRegenerate={runRegenerate}
+            onRegenerateParagraphs={(indices) => void runRegenerateParagraphs(indices)}
+            highSimilarityParagraphs={highSimilarityParagraphs}
             onBack={() => setStep(1)}
             onSaveDraft={() => void runWordpress('draft')}
             onPublish={() => void runWordpress('publish')}

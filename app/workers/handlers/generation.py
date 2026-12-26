@@ -20,10 +20,13 @@ from app.enums import (
 from app.integrations.openai_client import openai_client
 from app.models import Article, ArticleVersion, Job, Purchase
 from app.services import article_service, article_template
+from app.services.article_template import effective_products
 from app.services.prompt_builder import (
     build_buyersbox_system_prompt,
     build_buyersbox_user_prompt,
+    scrub_redundant_contrast,
 )
+from app.services.similarity_service import find_similar_for_prompt
 from app.services.validation import validate_article
 
 
@@ -60,12 +63,21 @@ async def _generate(db, job: Job, ctx, *, regeneration: bool) -> dict:
     scope = None
     instruction = None
     previous_body = None
+    target_section = None
     if regeneration:
         scope = RegenerationScope(job.payload.get("scope", RegenerationScope.FULL.value))
         instruction = job.payload.get("instruction")
+        target_section = job.payload.get("target_section")
         if article.current_version_id:
             current = await db.get(ArticleVersion, article.current_version_id)
             previous_body = current.body if current else None
+
+    # Pre-generation: surface similar past articles so the model avoids copying them.
+    similar_articles: list[dict] = []
+    if not regeneration:
+        similar_articles = await find_similar_for_prompt(
+            db, purchase, store, exclude_article_id=article.id
+        )
 
     # ---- Build prompts (title is deterministic, body is AI-written) ----
     system_prompt = build_buyersbox_system_prompt(cfg, persona)
@@ -75,13 +87,36 @@ async def _generate(db, job: Job, ctx, *, regeneration: bool) -> dict:
         user_instructions=job.payload.get("user_instructions"),
         regeneration_instruction=instruction,
         previous_body=previous_body,
+        regeneration_scope=scope if regeneration else None,
+        target_section=target_section,
+        similar_articles=similar_articles,
     )
     generated = await openai_client.generate_article(system_prompt, user_prompt)
+    products = effective_products(purchase)
+    primary = products[0] if products else {}
+    extra_blob = " ".join(
+        " ".join(
+            str(x)
+            for x in (
+                p.get("manufacturer"),
+                p.get("product_name"),
+                p.get("model_number"),
+                p.get("category"),
+            )
+            if x
+        )
+        for p in products
+    )
+    ai_body = scrub_redundant_contrast(
+        generated.get("body", ""),
+        category=primary.get("category") or purchase.category or "",
+        product_name=primary.get("product_name") or purchase.product_name or "",
+        extra_text=extra_blob,
+    )
 
     title = article_template.build_title(cfg, purchase)
     heading = article_template.build_heading(cfg)
     product_line = article_template.build_product_line(cfg, purchase)
-    ai_body = generated.get("body", "")
     rendered_html = article_template.assemble_html(
         cfg,
         heading,

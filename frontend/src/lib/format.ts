@@ -101,6 +101,14 @@ export function explainWorkflowError(raw: unknown, fallback = 'エラーが発�
   }
 
   const rules: Array<[RegExp, string]> = [
+    [
+      /insufficient_quota|credit_balance_exhausted|no credits remaining/i,
+      'AI（OpenAI）のAPI利用クレジットの残高が切れています。OpenAIの請求設定でクレジットを追加してから、再度お試しください。',
+    ],
+    [
+      /RateLimitError/i,
+      'AI（OpenAI）のAPI利用クレジットの残高が切れているか、アクセスが集中しています。クレジット残高を確認し、時間をおいて再度お試しください。',
+    ],
     [/Job timed out/i, '処理がタイムアウトしました。時間をおいて再試行してください。'],
     [/Incorrect email or password/i, 'メールアドレスまたはパスワードが正しくありません'],
     [/Inactive user/i, 'このアカウントは無効です'],

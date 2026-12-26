@@ -11,7 +11,7 @@ from sqlalchemy import delete as sa_delete, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.core.deps import CurrentUser, DBSession, ensure_store_access, get_arq
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids, ensure_store_access, get_arq
 from app.core.security import decrypt_secret
 from app.enums import ArticleStatus, ImageType, JobType, RegenerationScope, UserRole
 from app.integrations.wordpress_client import WordPressClient, WordPressError
@@ -37,7 +37,7 @@ from app.schemas.article import (
 )
 from app.schemas.job import JobCreatedResponse
 from app.schemas.similarity import SimilarityResultRead
-from app.services import article_service, article_template, job_service
+from app.services import article_service, article_template, job_service, text_utils
 from app.services.wordpress_categories import EXPERIENCE_CATEGORY_ID
 
 router = APIRouter()
@@ -69,8 +69,12 @@ async def _get_article(db, article_id: uuid.UUID) -> Article:
 
 
 def _scope_filter(stmt, current_user):
-    if current_user.role != UserRole.ADMIN and current_user.store_id:
-        stmt = stmt.where(Article.store_id == current_user.store_id)
+    allowed = accessible_store_ids(current_user)
+    if allowed is not None:
+        if not allowed:
+            stmt = stmt.where(Article.store_id.is_(None))  # no match
+        else:
+            stmt = stmt.where(Article.store_id.in_(allowed))
     return stmt
 
 
@@ -86,7 +90,8 @@ async def list_articles(
 ) -> list[Article]:
     stmt = select(Article).options(selectinload(Article.current_version))
     stmt = _scope_filter(stmt, current_user)
-    if store_id and current_user.role == UserRole.ADMIN:
+    if store_id:
+        ensure_store_access(current_user, store_id)
         stmt = stmt.where(Article.store_id == store_id)
     stmt = _status_filter(stmt, status_filter)
     if search:
@@ -138,7 +143,8 @@ async def browse_articles(
 
     stmt = select(Article).join(Purchase, Article.purchase_id == Purchase.id)
     stmt = _scope_filter(stmt, current_user)
-    if store_id and current_user.role == UserRole.ADMIN:
+    if store_id:
+        ensure_store_access(current_user, store_id)
         stmt = stmt.where(Article.store_id == store_id)
     stmt = _status_filter(stmt, status_filter)
     if search:
@@ -259,8 +265,9 @@ async def article_stats(db: DBSession, current_user: CurrentUser) -> list[StoreA
     rows = (await db.execute(counts_stmt)).all()
 
     stores_stmt = select(Store).order_by(Store.sort_order, Store.name)
-    if current_user.role != UserRole.ADMIN and current_user.store_id:
-        stores_stmt = stores_stmt.where(Store.id == current_user.store_id)
+    allowed = accessible_store_ids(current_user)
+    if allowed is not None:
+        stores_stmt = stores_stmt.where(Store.id.in_(allowed)) if allowed else stores_stmt.where(False)
     stores = list((await db.execute(stores_stmt)).scalars().all())
 
     published: dict[uuid.UUID, int] = {}
@@ -333,11 +340,16 @@ async def edit_article(
     if not current:
         raise HTTPException(status_code=400, detail="編集できる記事バージョンがありません")
 
+    edited_body = body.body if body.body is not None else current.body
+    if body.body is not None:
+        # Keep intentional line breaks as <br /> for WordPress (wpautop-safe).
+        edited_body = text_utils.preserve_body_line_breaks(edited_body)
+
     merged = {
         "title": body.title if body.title is not None else current.title,
         "introduction": body.introduction if body.introduction is not None else current.introduction,
         "headings": body.headings if body.headings is not None else current.headings,
-        "body": body.body if body.body is not None else current.body,
+        "body": edited_body,
         "rendered_html": body.rendered_html if body.rendered_html is not None else current.rendered_html,
         "excerpt": body.excerpt if body.excerpt is not None else current.excerpt,
         "category_suggestion": body.category_suggestion

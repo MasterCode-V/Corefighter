@@ -4,16 +4,23 @@ import uuid
 from typing import Annotated, List, Optional
 
 from arq.connections import ArqRedis
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.core.deps import CurrentUser, DBSession, ensure_store_access, get_arq
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids, ensure_store_access, get_arq
 from app.core.storage import storage
 from app.enums import ArticleStatus, ImageType, JobType, PurchaseStatus, UserRole
 from app.models import Article, Persona, Purchase, PurchaseImage, PurchaseProduct
 from app.schemas.job import JobCreatedResponse
-from app.schemas.purchase import PurchaseCreate, PurchaseImageRead, PurchaseRead, PurchaseUpdate
+from app.schemas.purchase import (
+    GenerateArticleRequest,
+    PurchaseCreate,
+    PurchaseImageRead,
+    PurchaseRead,
+    PurchaseStockResponse,
+    PurchaseUpdate,
+)
 from app.services import job_service
 
 router = APIRouter()
@@ -119,9 +126,13 @@ async def list_purchases(
     stmt = select(Purchase).options(
         selectinload(Purchase.images), selectinload(Purchase.products)
     )
-    if current_user.role != UserRole.ADMIN and current_user.store_id:
-        stmt = stmt.where(Purchase.store_id == current_user.store_id)
-    elif store_id:
+    allowed = accessible_store_ids(current_user)
+    if allowed is not None:
+        if not allowed:
+            return []
+        stmt = stmt.where(Purchase.store_id.in_(allowed))
+    if store_id:
+        ensure_store_access(current_user, store_id)
         stmt = stmt.where(Purchase.store_id == store_id)
     if status_filter:
         stmt = stmt.where(Purchase.status == status_filter)
@@ -152,8 +163,7 @@ async def update_purchase(
         purchase.products.clear()
         _apply_products(purchase, products)
     await db.commit()
-    await db.refresh(purchase, attribute_names=["images", "products"])
-    return purchase
+    return await _get_purchase(db, purchase_id)
 
 
 @router.post("/{purchase_id}/images", response_model=PurchaseImageRead,
@@ -242,6 +252,39 @@ async def analyze_images(
     return JobCreatedResponse(job_id=job.id, job_type=job.job_type, status=job.status)
 
 
+@router.post("/{purchase_id}/stock", response_model=PurchaseStockResponse)
+async def save_purchase_stock(
+    db: DBSession, current_user: CurrentUser, purchase_id: uuid.UUID
+) -> PurchaseStockResponse:
+    """Save analyzed purchase data as list-visible stock (article shell, no generation)."""
+    purchase = await _get_purchase(db, purchase_id)
+    ensure_store_access(current_user, purchase.store_id)
+
+    has_product_data = bool(
+        purchase.product_name
+        or purchase.manufacturer
+        or purchase.model_number
+        or purchase.products
+    )
+    if not purchase.images and not has_product_data:
+        raise HTTPException(
+            status_code=400,
+            detail="在庫として保存できません。理由：画像または商品情報がありません",
+        )
+
+    result = await db.execute(select(Article).where(Article.purchase_id == purchase.id))
+    article = result.scalar_one_or_none()
+    if article is None:
+        article = Article(
+            purchase_id=purchase.id, store_id=purchase.store_id, status=ArticleStatus.DRAFT
+        )
+        db.add(article)
+        await db.flush()
+
+    await db.commit()
+    return PurchaseStockResponse(article_id=article.id, purchase_id=purchase.id)
+
+
 @router.post("/{purchase_id}/generate", response_model=JobCreatedResponse,
              status_code=status.HTTP_202_ACCEPTED)
 async def generate_article(
@@ -249,7 +292,8 @@ async def generate_article(
     current_user: CurrentUser,
     arq: ArqDep,
     purchase_id: uuid.UUID,
-    user_instructions: Optional[str] = None,
+    user_instructions: Optional[str] = Query(None),
+    body: Optional[GenerateArticleRequest] = Body(None),
 ) -> JobCreatedResponse:
     """Workflow 5: validate required info and enqueue ARTICLE_GENERATION."""
     purchase = await _get_purchase(db, purchase_id)
@@ -271,13 +315,20 @@ async def generate_article(
         db.add(article)
         await db.flush()
 
-    if user_instructions:
-        purchase.user_instructions = user_instructions
+    # Prefer JSON body (supports long Japanese free-text); query kept for compatibility.
+    instructions = None
+    if body and (body.user_instructions or "").strip():
+        instructions = body.user_instructions.strip()
+    elif user_instructions and user_instructions.strip():
+        instructions = user_instructions.strip()
+
+    if instructions:
+        purchase.user_instructions = instructions
 
     job = await job_service.create_job(
         db, arq, job_type=JobType.ARTICLE_GENERATION,
         purchase_id=purchase.id, article_id=article.id, created_by=current_user.id,
-        payload={"user_instructions": user_instructions},
+        payload={"user_instructions": instructions or purchase.user_instructions},
     )
     purchase.status = PurchaseStatus.GENERATION_QUEUED
     await db.commit()

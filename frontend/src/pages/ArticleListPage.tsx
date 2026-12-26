@@ -4,6 +4,8 @@ import {
   deleteArticle,
   getArticle,
   getArticleStats,
+  pollJob,
+  triggerSimilarityCheck,
   type Article,
   type ArticleListItem,
   type StoreArticleStats,
@@ -13,6 +15,7 @@ import {
   explainWorkflowError,
   formatJaDate,
   plainText,
+  proxyImageUrl,
   shortStoreName,
   statusBadgeClass,
   statusLabel,
@@ -20,9 +23,11 @@ import {
   toProxy,
 } from '../lib/format'
 import { ExternalIcon, PlusIcon, SearchIcon, TrashIcon } from '../ui/Icons'
+import { DateInput } from '../ui/DateInput'
 import { Banner, ConfirmDialog, Modal, Pager, PanelTitle } from '../ui/Layout'
 
 const PAGE_SIZE = 30
+const SIMILARITY_WARN_AT = 0.5
 
 const SORT_OPTIONS = [
   { value: 'updated_desc', label: '更新日が新しい順' },
@@ -41,6 +46,19 @@ type Filters = {
 
 const EMPTY: Filters = { keyword: '', storeId: '', status: '', dateFrom: '', dateTo: '' }
 
+function CardThumb({ url, alt }: { url: string | null; alt: string }) {
+  const [broken, setBroken] = useState(false)
+  const src = proxyImageUrl(url)
+  if (!src || broken) {
+    return <div className="cf-card__thumb">メイン画像</div>
+  }
+  return (
+    <div className="cf-card__thumb">
+      <img src={src} alt={alt} onError={() => setBroken(true)} />
+    </div>
+  )
+}
+
 export default function ArticleListPage({
   token,
   stores,
@@ -54,6 +72,7 @@ export default function ArticleListPage({
   onCreate: () => void
   onEdit: (articleId: string) => void
 }) {
+  const canFilterByStore = isAdmin || stores.length > 1
   const [draft, setDraft] = useState<Filters>(EMPTY)
   const [applied, setApplied] = useState<Filters>(EMPTY)
   const [sort, setSort] = useState('updated_desc')
@@ -67,6 +86,7 @@ export default function ArticleListPage({
 
   const [preview, setPreview] = useState<Article | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
+  const [similarityBusy, setSimilarityBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<ArticleListItem | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -139,6 +159,24 @@ export default function ArticleListPage({
     }
   }
 
+  async function recheckSimilarity() {
+    if (!preview) return
+    setSimilarityBusy(true)
+    setError('')
+    try {
+      const { job_id } = await triggerSimilarityCheck(token, preview.id)
+      const job = await pollJob(token, job_id)
+      if (job.status !== 'COMPLETED') {
+        throw new Error(job.error || '類似率チェックに失敗しました')
+      }
+      setPreview(await getArticle(token, preview.id))
+    } catch (err) {
+      setError(explainWorkflowError(err, '類似率チェックに失敗しました'))
+    } finally {
+      setSimilarityBusy(false)
+    }
+  }
+
   async function confirmDelete() {
     if (!pendingDelete) return
     setDeleting(true)
@@ -162,7 +200,7 @@ export default function ArticleListPage({
         </button>
       </div>
 
-      <div className="cf-page">
+      <div className="cf-page cf-page--list">
         {stats.length > 0 && (
           <div className="cf-storechips">
             {stats.map((s) => (
@@ -170,8 +208,8 @@ export default function ArticleListPage({
                 key={s.store_id}
                 type="button"
                 className={`cf-storechip${applied.storeId === s.store_id ? ' is-active' : ''}`}
-                onClick={() => (isAdmin ? toggleStoreChip(s.store_id) : undefined)}
-                disabled={!isAdmin}
+                onClick={() => (canFilterByStore ? toggleStoreChip(s.store_id) : undefined)}
+                disabled={!canFilterByStore}
                 title={`${s.store_name} — 公開済み ${s.published}件 / 未公開 ${s.draft}件`}
               >
                 <span className="cf-storechip__name">{shortStoreName(s.store_name)}</span>
@@ -205,7 +243,7 @@ export default function ArticleListPage({
               <select
                 className="cf-select"
                 value={draft.storeId}
-                disabled={!isAdmin}
+                disabled={!canFilterByStore}
                 onChange={(e) => setDraft({ ...draft, storeId: e.target.value })}
               >
                 <option value="">すべて</option>
@@ -233,26 +271,30 @@ export default function ArticleListPage({
             </label>
           </div>
 
-          <div className="cf-grid-3" style={{ alignItems: 'end' }}>
-            <div style={{ gridColumn: 'span 2' }}>
+          <div className="cf-search-footer">
+            <div className="cf-search-footer__dates">
               <span className="cf-field__label">作成日</span>
               <div className="cf-daterange">
-                <input
-                  className="cf-input"
-                  type="date"
-                  value={draft.dateFrom}
-                  onChange={(e) => setDraft({ ...draft, dateFrom: e.target.value })}
-                />
-                <span>〜</span>
-                <input
-                  className="cf-input"
-                  type="date"
-                  value={draft.dateTo}
-                  onChange={(e) => setDraft({ ...draft, dateTo: e.target.value })}
-                />
+                <label className="cf-daterange__item">
+                  <span className="cf-daterange__label">から</span>
+                  <DateInput
+                    value={draft.dateFrom}
+                    onChange={(dateFrom) => setDraft({ ...draft, dateFrom })}
+                  />
+                </label>
+                <span className="cf-daterange__sep" aria-hidden="true">
+                  〜
+                </span>
+                <label className="cf-daterange__item">
+                  <span className="cf-daterange__label">まで</span>
+                  <DateInput
+                    value={draft.dateTo}
+                    onChange={(dateTo) => setDraft({ ...draft, dateTo })}
+                  />
+                </label>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', paddingBottom: 2 }}>
+            <div className="cf-search-footer__actions">
               <button type="button" className="cf-btn cf-btn--ghost" onClick={clearSearch}>
                 検索条件をクリア
               </button>
@@ -302,17 +344,10 @@ export default function ArticleListPage({
           <div className="cf-cards">
             {items.map((item) => (
               <article className="cf-card" key={item.id}>
-                <div className="cf-card__thumb">
-                  {item.thumbnail_url ? (
-                    <img
-                      src={item.thumbnail_url}
-                      alt={plainText(item.title) || 'メイン画像'}
-                      loading="lazy"
-                    />
-                  ) : (
-                    'メイン画像'
-                  )}
-                </div>
+                <CardThumb
+                  url={item.thumbnail_url}
+                  alt={plainText(item.title) || 'メイン画像'}
+                />
                 <div className="cf-card__main">
                   <div className="cf-card__badges">
                     <span className={statusBadgeClass(item.status)}>
@@ -375,13 +410,46 @@ export default function ArticleListPage({
           onClose={() => setPreview(null)}
           wide
         >
-          {preview.published_url && (
-            <p style={{ marginTop: -6 }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              marginTop: -4,
+              marginBottom: 10,
+            }}
+          >
+            <span className={statusBadgeClass(preview.status)}>{statusLabel(preview.status)}</span>
+            {preview.latest_similarity_score !== null &&
+            preview.latest_similarity_score !== undefined ? (
+              <span
+                className={`cf-badge cf-badge--${
+                  preview.latest_similarity_score >= SIMILARITY_WARN_AT ? 'amber' : 'gray'
+                }`}
+                title="既存公開記事との類似率"
+              >
+                類似率 {Math.round(preview.latest_similarity_score * 100)}%
+              </span>
+            ) : (
+              <span className="cf-badge cf-badge--gray" title="類似率チェック未実施">
+                類似率 未計測
+              </span>
+            )}
+            <button
+              type="button"
+              className="cf-btn cf-btn--outline cf-btn--sm"
+              disabled={similarityBusy}
+              onClick={() => void recheckSimilarity()}
+            >
+              {similarityBusy ? '類似率チェック中…' : '類似率を再チェック'}
+            </button>
+            {preview.published_url && (
               <a href={preview.published_url} target="_blank" rel="noreferrer">
                 公開URLを開く <ExternalIcon />
               </a>
-            </p>
-          )}
+            )}
+          </div>
           <div
             className="cf-preview"
             style={{ maxHeight: '62vh' }}

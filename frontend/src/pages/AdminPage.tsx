@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  createContentRule,
   createPersona,
   createPurchaseMethod,
   createStore,
   createUser,
+  deleteContentRule,
   deletePersona,
   deletePurchaseMethod,
   deleteUser,
+  listContentRules,
   listPersonas,
   listPurchaseMethods,
   listUsers,
+  updateContentRule,
   updatePersona,
   updatePurchaseMethod,
   updateStore,
+  updateUser,
+  type ContentRule,
   type Persona,
   type PurchaseMethod,
   type Store,
@@ -64,6 +70,42 @@ const NEW_METHOD: MethodDraft = {
   linked_store_id: '',
 }
 
+type AccountForm = {
+  id: string | null
+  full_name: string
+  email: string
+  password: string
+  role: string
+  storeIds: string[]
+  personaIds: string[]
+  is_active: boolean
+}
+
+const NEW_ACCOUNT: AccountForm = {
+  id: null,
+  full_name: '',
+  email: '',
+  password: '',
+  role: 'STORE_STAFF',
+  storeIds: [],
+  personaIds: [],
+  is_active: true,
+}
+
+type CommonPromptDraft = {
+  id: string | null
+  value: string
+  note: string
+  is_active: boolean
+}
+
+const NEW_COMMON_PROMPT: CommonPromptDraft = {
+  id: null,
+  value: '',
+  note: '',
+  is_active: true,
+}
+
 export default function AdminPage({
   token,
   currentUser,
@@ -80,37 +122,38 @@ export default function AdminPage({
   const [personas, setPersonas] = useState<Persona[]>([])
   const [methods, setMethods] = useState<PurchaseMethod[]>([])
   const [users, setUsers] = useState<User[]>([])
+  const [commonRules, setCommonRules] = useState<ContentRule[]>([])
   const [draft, setDraft] = useState<PersonaDraft>(NEW_PERSONA)
+  const [commonDraft, setCommonDraft] = useState<CommonPromptDraft>(NEW_COMMON_PROMPT)
   const [storeDraft, setStoreDraft] = useState<StoreDraft>(NEW_STORE)
   const [methodDraft, setMethodDraft] = useState<MethodDraft>(NEW_METHOD)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const [account, setAccount] = useState({
-    full_name: '',
-    email: '',
-    password: '',
-    role: 'STORE_STAFF',
-    store_id: '',
-    personaIds: [] as string[],
-  })
+  const [account, setAccount] = useState<AccountForm>(NEW_ACCOUNT)
 
   const [personaToDelete, setPersonaToDelete] = useState<Persona | null>(null)
+  const [commonToDelete, setCommonToDelete] = useState<ContentRule | null>(null)
   const [userToDelete, setUserToDelete] = useState<User | null>(null)
 
   const load = useCallback(async () => {
     setError('')
     try {
-      const [p, u, m] = await Promise.all([
+      const [p, u, m, common] = await Promise.all([
         listPersonas(token, true),
         listUsers(token),
         listPurchaseMethods(token),
+        listContentRules(token, 'COMMON_PROMPT'),
       ])
       setPersonas(p)
       setUsers(u)
       setMethods(m)
+      setCommonRules(common)
       setDraft((d) => (d.id ? d : p[0] ? toDraft(p[0]) : NEW_PERSONA))
+      setCommonDraft((d) =>
+        d.id ? d : common[0] ? toCommonDraft(common[0]) : NEW_COMMON_PROMPT,
+      )
     } catch (err) {
       setError(explainWorkflowError(err, '管理データの取得に失敗しました'))
     }
@@ -121,10 +164,11 @@ export default function AdminPage({
   }, [load])
 
   useEffect(() => {
-    if (!account.store_id && stores.length) {
-      setAccount((a) => ({ ...a, store_id: stores[0].id }))
+    if (account.role === 'ADMIN') return
+    if (!account.storeIds.length && stores.length) {
+      setAccount((a) => ({ ...a, storeIds: [stores[0].id] }))
     }
-  }, [stores, account.store_id])
+  }, [stores, account.storeIds, account.role])
 
   function toDraft(p: Persona): PersonaDraft {
     return {
@@ -132,6 +176,15 @@ export default function AdminPage({
       name: p.name,
       system_prompt: p.system_prompt || p.description || '',
       is_active: p.is_active !== false,
+    }
+  }
+
+  function toCommonDraft(rule: ContentRule): CommonPromptDraft {
+    return {
+      id: rule.id,
+      value: rule.value || '',
+      note: rule.note || '',
+      is_active: rule.is_active !== false,
     }
   }
 
@@ -153,6 +206,23 @@ export default function AdminPage({
       is_active: m.is_active !== false,
       requires_area: m.requires_area,
       linked_store_id: m.linked_store_id || '',
+    }
+  }
+
+  function toAccountForm(u: User): AccountForm {
+    return {
+      id: u.id,
+      full_name: u.full_name || '',
+      email: u.email,
+      password: '',
+      role: u.role,
+      storeIds: u.store_ids?.length
+        ? [...u.store_ids]
+        : u.store_id
+          ? [u.store_id]
+          : [],
+      personaIds: (u.allowed_personas || []).map((p) => p.id),
+      is_active: u.is_active !== false,
     }
   }
 
@@ -288,35 +358,102 @@ export default function AdminPage({
     }
   }
 
-  async function issueAccount() {
-    if (!account.email.trim() || account.password.length < 8) {
-      setError('メールアドレスと8文字以上のパスワードを入力してください')
+  async function saveCommonPrompt() {
+    if (!commonDraft.value.trim()) {
+      setError('共通プロンプトの内容を入力してください')
       return
     }
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      await createUser(token, {
-        email: account.email.trim(),
-        password: account.password,
-        full_name: account.full_name.trim(),
-        role: account.role,
-        store_id: account.role === 'ADMIN' ? null : account.store_id || null,
-        allowed_persona_ids: account.personaIds,
-      })
-      setAccount({
-        full_name: '',
-        email: '',
-        password: '',
-        role: 'STORE_STAFF',
-        store_id: stores[0]?.id || '',
-        personaIds: [],
-      })
-      setNotice('アカウントを発行しました。')
+      if (commonDraft.id) {
+        await updateContentRule(token, commonDraft.id, {
+          value: commonDraft.value.trim(),
+          note: commonDraft.note.trim(),
+          is_active: commonDraft.is_active,
+        })
+        setNotice('共通プロンプトを更新しました。')
+      } else {
+        const created = await createContentRule(token, {
+          rule_type: 'COMMON_PROMPT',
+          value: commonDraft.value.trim(),
+          note: commonDraft.note.trim() || '全人格共通',
+          store_id: null,
+        })
+        setCommonDraft(toCommonDraft(created))
+        setNotice('共通プロンプトを追加しました。')
+      }
       await load()
     } catch (err) {
-      setError(explainWorkflowError(err, 'アカウントの発行に失敗しました'))
+      setError(explainWorkflowError(err, '共通プロンプトの保存に失敗しました'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmCommonDelete() {
+    if (!commonToDelete) return
+    setBusy(true)
+    try {
+      await deleteContentRule(token, commonToDelete.id)
+      if (commonDraft.id === commonToDelete.id) setCommonDraft(NEW_COMMON_PROMPT)
+      setCommonToDelete(null)
+      await load()
+      setNotice('共通プロンプトを削除しました。')
+    } catch (err) {
+      setError(explainWorkflowError(err, '共通プロンプトの削除に失敗しました'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveAccount() {
+    if (!account.full_name.trim()) {
+      setError('アカウント名を入力してください')
+      return
+    }
+    if (!account.id && (!account.email.trim() || account.password.length < 8)) {
+      setError('メールアドレスと8文字以上のパスワードを入力してください')
+      return
+    }
+    if (account.role !== 'ADMIN' && account.storeIds.length === 0) {
+      setError('所属店舗を1つ以上選択してください')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      if (account.id) {
+        await updateUser(token, account.id, {
+          full_name: account.full_name.trim(),
+          role: account.role,
+          store_id: account.role === 'ADMIN' ? null : account.storeIds[0] || null,
+          store_ids: account.role === 'ADMIN' ? [] : account.storeIds,
+          allowed_persona_ids: account.personaIds,
+          is_active: account.is_active,
+          ...(account.password.length >= 8 ? { password: account.password } : {}),
+        })
+        setNotice('アカウントを更新しました。')
+      } else {
+        await createUser(token, {
+          email: account.email.trim(),
+          password: account.password,
+          full_name: account.full_name.trim(),
+          role: account.role,
+          store_id: account.role === 'ADMIN' ? null : account.storeIds[0] || null,
+          store_ids: account.role === 'ADMIN' ? [] : account.storeIds,
+          allowed_persona_ids: account.personaIds,
+        })
+        setAccount(NEW_ACCOUNT)
+        setNotice('アカウントを発行しました。')
+      }
+      await load()
+    } catch (err) {
+      setError(
+        explainWorkflowError(err, account.id ? 'アカウントの更新に失敗しました' : 'アカウントの発行に失敗しました'),
+      )
     } finally {
       setBusy(false)
     }
@@ -343,8 +480,25 @@ export default function AdminPage({
     return `${list[0].name} … 他 ${list.length - 1} 人`
   }
 
+  function storeSummary(u: User) {
+    if (u.role === 'ADMIN') return '全店舗'
+    const list = u.allowed_stores?.length
+      ? u.allowed_stores
+      : (u.store_ids || []).map((id) => ({
+          id,
+          name: stores.find((s) => s.id === id)?.name || id.slice(0, 8),
+        }))
+    if (!list.length && u.store_id) {
+      const name = stores.find((s) => s.id === u.store_id)?.name || '1店舗'
+      return name
+    }
+    if (!list.length) return '未設定'
+    if (list.length === 1) return list[0].name
+    return `${list[0].name} … 他 ${list.length - 1} 店舗`
+  }
+
   return (
-    <div className="cf-page cf-page--wide">
+    <div className="cf-page cf-page--wide cf-page--admin">
       {error && <Banner kind="error">{error}</Banner>}
       {notice && <Banner kind="ok">{notice}</Banner>}
 
@@ -353,12 +507,13 @@ export default function AdminPage({
         <div className="cf-split">
           <div className="cf-subcard">
             <h3 className="cf-subcard__title">AI 人格一覧</h3>
+            <div className="cf-table-wrap">
             <table className="cf-table">
               <thead>
                 <tr>
-                  <th style={{ width: '60%' }}>人格名</th>
+                  <th className="cf-col-name">人格名</th>
                   <th>ステータス</th>
-                  <th style={{ width: 46 }} aria-label="操作" />
+                  <th className="cf-col-action" aria-label="操作" />
                 </tr>
               </thead>
               <tbody>
@@ -409,20 +564,12 @@ export default function AdminPage({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           <div className="cf-subcard">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 12,
-              }}
-            >
-              <h3 className="cf-subcard__title" style={{ margin: 0 }}>
-                AI 人格詳細
-              </h3>
+            <div className="cf-admin-head">
+              <h3 className="cf-subcard__title">AI 人格詳細</h3>
               <button
                 type="button"
                 className="cf-btn cf-btn--navy cf-btn--sm"
@@ -451,15 +598,7 @@ export default function AdminPage({
                 onChange={(e) => setDraft({ ...draft, system_prompt: e.target.value })}
               />
             </Field>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-end',
-                gap: 18,
-                marginTop: 6,
-              }}
-            >
+            <div className="cf-admin-actions">
               <Toggle
                 label="ステータス"
                 checked={draft.is_active}
@@ -479,16 +618,143 @@ export default function AdminPage({
       </div>
 
       <div className="cf-panel">
+        <PanelTitle
+          title="共通プロンプト（全人格）"
+          sub="事実・禁止・必須のみ。口調や構成は書かない（人格差を保つため）"
+        />
+        <div className="cf-split">
+          <div className="cf-subcard">
+            <h3 className="cf-subcard__title">登録済みの共通ルール</h3>
+            <div className="cf-table-wrap">
+              <table className="cf-table">
+                <thead>
+                  <tr>
+                    <th>内容</th>
+                    <th className="cf-col-narrow">状態</th>
+                    <th className="cf-col-action" aria-label="操作" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {commonRules.length === 0 && (
+                    <tr>
+                      <td colSpan={3} style={{ color: 'var(--muted)' }}>
+                        まだ共通プロンプトがありません。右側から追加できます。
+                      </td>
+                    </tr>
+                  )}
+                  {commonRules.map((rule) => (
+                    <tr
+                      key={rule.id}
+                      className={`is-clickable${commonDraft.id === rule.id ? ' is-selected' : ''}`}
+                      onClick={() => setCommonDraft(toCommonDraft(rule))}
+                    >
+                      <td>
+                        <div className="cf-table__name" style={{ whiteSpace: 'pre-wrap' }}>
+                          {rule.value.length > 120 ? `${rule.value.slice(0, 120)}…` : rule.value}
+                        </div>
+                        {rule.note ? <div className="cf-table__sub">{rule.note}</div> : null}
+                      </td>
+                      <td>
+                        <span
+                          className={`cf-badge ${
+                            rule.is_active === false
+                              ? 'cf-badge--outline-gray'
+                              : 'cf-badge--outline-green'
+                          }`}
+                        >
+                          {rule.is_active === false ? '停止' : '有効'}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="cf-iconbtn"
+                          aria-label="共通プロンプトを削除"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setCommonToDelete(rule)
+                          }}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="cf-subcard">
+            <div className="cf-admin-head">
+              <h3 className="cf-subcard__title">
+                {commonDraft.id ? '共通プロンプト編集' : '共通プロンプト追加'}
+              </h3>
+              <button
+                type="button"
+                className="cf-btn cf-btn--navy cf-btn--sm"
+                onClick={() => setCommonDraft(NEW_COMMON_PROMPT)}
+              >
+                <PlusIcon />
+                新規追加
+              </button>
+            </div>
+            <Field
+              label="共通プロンプト"
+              hint="例：電線とVVFは同義群として対比しない／価格や保証は書かない。口調・冒頭定型・段落構成は書かないでください。"
+            >
+              <textarea
+                className="cf-textarea"
+                style={{ minHeight: 160 }}
+                value={commonDraft.value}
+                placeholder={
+                  '例：\n・電線 / VVF / VCTF / IV / CV は同じ商品群として扱い、別物対比をしない\n・画像に複数規格が写っている場合は全ての規格を本文で触れる'
+                }
+                onChange={(e) => setCommonDraft({ ...commonDraft, value: e.target.value })}
+              />
+            </Field>
+            <Field label="メモ（任意）">
+              <input
+                className="cf-input"
+                value={commonDraft.note}
+                placeholder="社内メモ"
+                onChange={(e) => setCommonDraft({ ...commonDraft, note: e.target.value })}
+              />
+            </Field>
+            <p className="cf-section__note" style={{ marginTop: 0 }}>
+              共通プロンプトは「守るべき事実・禁止・必須」だけに使います。ギャル／おじさん／速報などの口調や記事の型は、各AI人格側の設定が優先されます。
+            </p>
+            <div className="cf-admin-actions">
+              <Toggle
+                label="有効"
+                checked={commonDraft.is_active}
+                onChange={(v) => setCommonDraft({ ...commonDraft, is_active: v })}
+              />
+              <button
+                type="button"
+                className="cf-btn cf-btn--navy"
+                onClick={saveCommonPrompt}
+                disabled={busy}
+              >
+                保存する
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="cf-panel">
         <PanelTitle title="店舗管理" sub="掲載店舗の追加・並び順・有効/無効" />
         <div className="cf-split">
           <div className="cf-subcard">
             <h3 className="cf-subcard__title">店舗一覧</h3>
+            <div className="cf-table-wrap">
             <table className="cf-table">
               <thead>
                 <tr>
-                  <th>店舗名</th>
-                  <th style={{ width: 70 }}>順序</th>
-                  <th style={{ width: 80 }}>状態</th>
+                  <th className="cf-col-name">店舗名</th>
+                  <th className="cf-col-narrow">順序</th>
+                  <th className="cf-col-narrow">状態</th>
                 </tr>
               </thead>
               <tbody>
@@ -516,19 +782,11 @@ export default function AdminPage({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
           <div className="cf-subcard">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 12,
-              }}
-            >
-              <h3 className="cf-subcard__title" style={{ margin: 0 }}>
-                店舗詳細
-              </h3>
+            <div className="cf-admin-head">
+              <h3 className="cf-subcard__title">店舗詳細</h3>
               <button
                 type="button"
                 className="cf-btn cf-btn--navy cf-btn--sm"
@@ -563,7 +821,7 @@ export default function AdminPage({
                 }
               />
             </Field>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 18, marginTop: 6 }}>
+            <div className="cf-admin-actions">
               <Toggle
                 label="有効"
                 checked={storeDraft.is_active}
@@ -590,12 +848,13 @@ export default function AdminPage({
         <div className="cf-split">
           <div className="cf-subcard">
             <h3 className="cf-subcard__title">買取方法一覧</h3>
+            <div className="cf-table-wrap">
             <table className="cf-table">
               <thead>
                 <tr>
-                  <th>方法名</th>
-                  <th>紐付け店舗</th>
-                  <th style={{ width: 46 }} aria-label="操作" />
+                  <th className="cf-col-name">方法名</th>
+                  <th className="cf-col-linked">紐付け店舗</th>
+                  <th className="cf-col-action" aria-label="操作" />
                 </tr>
               </thead>
               <tbody>
@@ -632,19 +891,11 @@ export default function AdminPage({
                 })}
               </tbody>
             </table>
+            </div>
           </div>
           <div className="cf-subcard">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 12,
-              }}
-            >
-              <h3 className="cf-subcard__title" style={{ margin: 0 }}>
-                買取方法詳細
-              </h3>
+            <div className="cf-admin-head">
+              <h3 className="cf-subcard__title">買取方法詳細</h3>
               <button
                 type="button"
                 className="cf-btn cf-btn--navy cf-btn--sm"
@@ -688,7 +939,7 @@ export default function AdminPage({
                 ))}
               </select>
             </Field>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 18, marginTop: 6 }}>
+            <div className="cf-admin-actions">
               <Toggle
                 label="買取地区入力"
                 checked={methodDraft.requires_area}
@@ -716,7 +967,20 @@ export default function AdminPage({
         <PanelTitle title="アカウント管理" />
         <div className="cf-split cf-split--narrow-left">
           <div className="cf-subcard">
-            <h3 className="cf-subcard__title">新規アカウント発行</h3>
+            <div className="cf-admin-head">
+              <h3 className="cf-subcard__title">
+                {account.id ? 'アカウント編集' : '新規アカウント発行'}
+              </h3>
+              {account.id && (
+                <button
+                  type="button"
+                  className="cf-btn cf-btn--ghost cf-btn--sm"
+                  onClick={() => setAccount(NEW_ACCOUNT)}
+                >
+                  新規発行に切替
+                </button>
+              )}
+            </div>
             <Field label="アカウント名">
               <input
                 className="cf-input"
@@ -731,10 +995,14 @@ export default function AdminPage({
                 type="email"
                 placeholder="test@test.com"
                 value={account.email}
+                disabled={Boolean(account.id)}
                 onChange={(e) => setAccount({ ...account, email: e.target.value })}
               />
             </Field>
-            <Field label="パスワード" hint="8文字以上">
+            <Field
+              label={account.id ? 'パスワード（変更時のみ）' : 'パスワード'}
+              hint={account.id ? '空欄のままなら変更しません' : '8文字以上'}
+            >
               <input
                 className="cf-input"
                 type="password"
@@ -757,18 +1025,43 @@ export default function AdminPage({
               </select>
             </Field>
             {account.role !== 'ADMIN' && (
-              <Field label="所属店舗">
-                <select
-                  className="cf-select"
-                  value={account.store_id}
-                  onChange={(e) => setAccount({ ...account, store_id: e.target.value })}
-                >
+              <Field
+                label="所属店舗"
+                hint="複数選択できます（管理画面には入れないスタッフ向け）。"
+              >
+                <div className="cf-checklist">
                   {stores.map((s) => (
-                    <option key={s.id} value={s.id}>
+                    <label className="cf-check" key={s.id}>
+                      <input
+                        type="checkbox"
+                        checked={account.storeIds.includes(s.id)}
+                        onChange={(e) =>
+                          setAccount({
+                            ...account,
+                            storeIds: e.target.checked
+                              ? [...account.storeIds, s.id]
+                              : account.storeIds.filter((id) => id !== s.id),
+                          })
+                        }
+                      />
                       {s.name}
-                    </option>
+                    </label>
                   ))}
-                </select>
+                  {stores.length === 0 && (
+                    <span style={{ color: 'var(--muted)', fontSize: 12 }}>
+                      店舗が未登録です
+                    </span>
+                  )}
+                </div>
+              </Field>
+            )}
+            {account.id && (
+              <Field label="ステータス">
+                <Toggle
+                  label="有効"
+                  checked={account.is_active}
+                  onChange={(v) => setAccount({ ...account, is_active: v })}
+                />
               </Field>
             )}
             <Field label="利用可能な AI 人格" hint="未選択の場合はすべての人格を利用できます。">
@@ -801,28 +1094,34 @@ export default function AdminPage({
               <button
                 type="button"
                 className="cf-btn cf-btn--navy"
-                onClick={issueAccount}
+                onClick={saveAccount}
                 disabled={busy}
               >
-                アカウントを発行
+                {account.id ? '変更を保存' : 'アカウントを発行'}
               </button>
             </div>
           </div>
 
           <div className="cf-subcard">
             <h3 className="cf-subcard__title">アカウント一覧</h3>
-            <table className="cf-table">
+            <div className="cf-table-wrap">
+            <table className="cf-table cf-table--accounts">
               <thead>
                 <tr>
-                  <th>アカウント名／メールアドレス</th>
-                  <th style={{ width: 110 }}>権限</th>
+                  <th className="cf-col-name">アカウント名／メールアドレス</th>
+                  <th className="cf-col-narrow">権限</th>
+                  <th>所属店舗</th>
                   <th>利用可能な AI 人格</th>
-                  <th style={{ width: 46 }} aria-label="操作" />
+                  <th className="cf-col-action" aria-label="操作" />
                 </tr>
               </thead>
               <tbody>
                 {users.map((u) => (
-                  <tr key={u.id}>
+                  <tr
+                    key={u.id}
+                    className={`is-clickable${account.id === u.id ? ' is-selected' : ''}`}
+                    onClick={() => setAccount(toAccountForm(u))}
+                  >
                     <td>
                       <div className="cf-table__name">{u.full_name || '(名称未設定)'}</div>
                       <div className="cf-table__sub">{u.email}</div>
@@ -830,6 +1129,7 @@ export default function AdminPage({
                     <td>
                       <span className="cf-badge cf-badge--navyline">{roleLabel(u.role)}</span>
                     </td>
+                    <td style={{ color: 'var(--ink)' }}>{storeSummary(u)}</td>
                     <td style={{ color: 'var(--ink)' }}>{personaSummary(u)}</td>
                     <td>
                       <button
@@ -842,7 +1142,10 @@ export default function AdminPage({
                             ? 'ログイン中のアカウントは削除できません'
                             : 'このアカウントを削除'
                         }
-                        onClick={() => setUserToDelete(u)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setUserToDelete(u)
+                        }}
                       >
                         <TrashIcon />
                       </button>
@@ -851,13 +1154,14 @@ export default function AdminPage({
                 ))}
                 {users.length === 0 && (
                   <tr>
-                    <td colSpan={4} style={{ color: 'var(--muted)' }}>
+                    <td colSpan={5} style={{ color: 'var(--muted)' }}>
                       アカウントがありません。
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       </div>
@@ -868,6 +1172,16 @@ export default function AdminPage({
           message={`「${personaToDelete.name}」を削除します。この人格を使った過去の記事は残ります。`}
           onConfirm={confirmPersonaDelete}
           onCancel={() => setPersonaToDelete(null)}
+          busy={busy}
+        />
+      )}
+
+      {commonToDelete && (
+        <ConfirmDialog
+          title="共通プロンプトを削除しますか？"
+          message="この共通ルールを削除します。この操作は取り消せません。"
+          onConfirm={confirmCommonDelete}
+          onCancel={() => setCommonToDelete(null)}
           busy={busy}
         />
       )}

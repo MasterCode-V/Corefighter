@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select
 
-from app.core.deps import CurrentUser, DBSession
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids
 from app.enums import ArticleStatus, JobStatus, LogLevel, UserRole
 from app.models import Article, ActivityLog, Job, Purchase
 from app.schemas.job import JobRead
@@ -17,13 +17,19 @@ router = APIRouter()
 @router.get("/summary")
 async def dashboard_summary(db: DBSession, current_user: CurrentUser) -> dict:
     """Aggregate counts for the admin dashboard (workflow: dashboard data)."""
-    store_scoped = current_user.role != UserRole.ADMIN and current_user.store_id
+    allowed = accessible_store_ids(current_user)
 
     article_stmt = select(Article.status, func.count()).group_by(Article.status)
     purchase_stmt = select(Purchase.status, func.count()).group_by(Purchase.status)
-    if store_scoped:
-        article_stmt = article_stmt.where(Article.store_id == current_user.store_id)
-        purchase_stmt = purchase_stmt.where(Purchase.store_id == current_user.store_id)
+    if allowed is not None:
+        if not allowed:
+            return {
+                "articles_by_status": {},
+                "purchases_by_status": {},
+                "jobs_by_status": {},
+            }
+        article_stmt = article_stmt.where(Article.store_id.in_(allowed))
+        purchase_stmt = purchase_stmt.where(Purchase.store_id.in_(allowed))
 
     articles_by_status = {
         status.value: count for status, count in (await db.execute(article_stmt)).all()

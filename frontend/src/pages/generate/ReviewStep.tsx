@@ -1,6 +1,6 @@
 import type { PurchaseImage } from '../../api'
 import { proxyImageUrl } from '../../lib/format'
-import { CheckCircleIcon } from '../../ui/Icons'
+import { CheckCircleIcon, PlusIcon, TrashIcon } from '../../ui/Icons'
 import { Banner, Field, PanelTitle, Section } from '../../ui/Layout'
 import {
   CONDITION_OPTIONS,
@@ -16,9 +16,12 @@ export default function ReviewStep({
   freeText,
   busy,
   onProductChange,
+  onAddProduct,
+  onRemoveProduct,
   onToggleTopic,
   onFreeTextChange,
   onBack,
+  onSaveDraft,
   onGenerate,
 }: {
   products: ProductRow[]
@@ -27,9 +30,12 @@ export default function ReviewStep({
   freeText: string
   busy: boolean
   onProductChange: (index: number, patch: Partial<ProductRow>) => void
+  onAddProduct: () => void
+  onRemoveProduct: (index: number) => void
   onToggleTopic: (id: TopicId) => void
   onFreeTextChange: (value: string) => void
   onBack: () => void
+  onSaveDraft: () => void
   onGenerate: () => void
 }) {
   const filled = products.filter((p) => p.manufacturer || p.product_name || p.model_number).length
@@ -69,7 +75,22 @@ export default function ReviewStep({
           )}
         </Section>
 
-        <Section num={2} label="商品情報" note="AI が抽出した内容を確認・修正できます。">
+        <Section
+          num={2}
+          label="商品情報"
+          note="AI が抽出した内容を確認・修正できます。読み取り漏れは追加、誤りは削除できます。"
+          action={
+            <button
+              type="button"
+              className="cf-btn cf-btn--outline cf-btn--sm"
+              onClick={onAddProduct}
+              disabled={busy}
+            >
+              <PlusIcon />
+              商品を追加
+            </button>
+          }
+        >
           {products.map((product, index) => (
             <div className="cf-product" key={product.key}>
               <div className="cf-product__head">
@@ -77,6 +98,21 @@ export default function ReviewStep({
                 <span className="cf-badge cf-badge--green">
                   詳細画像 {product.images.length}枚
                 </span>
+                {products.length > 1 && (
+                  <span className="cf-section__spacer" />
+                )}
+                {products.length > 1 && (
+                  <button
+                    type="button"
+                    className="cf-iconbtn"
+                    title="この商品を削除"
+                    aria-label="この商品を削除"
+                    disabled={busy}
+                    onClick={() => onRemoveProduct(index)}
+                  >
+                    <TrashIcon />
+                  </button>
+                )}
               </div>
               <div className="cf-product__body">
                 <div className="cf-product__left">
@@ -185,7 +221,7 @@ export default function ReviewStep({
           <div style={{ marginTop: 14 }}>
             <Field
               label="スタッフ自由記入"
-              hint="現場のひとこと、強調したい点など。電話番号・価格は本文に書かれません。"
+              hint="個人的な話・現場のひとことも本文に反映されます。電話番号・価格は本文に書かれません。"
             >
               <textarea
                 className="cf-textarea"
@@ -214,6 +250,14 @@ export default function ReviewStep({
           disabled={busy}
         >
           基本情報へ戻る
+        </button>
+        <button
+          type="button"
+          className="cf-btn cf-btn--gold cf-btn--lg"
+          onClick={onSaveDraft}
+          disabled={busy}
+        >
+          下書き保存
         </button>
         <button
           type="button"

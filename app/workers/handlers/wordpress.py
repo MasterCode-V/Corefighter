@@ -186,14 +186,16 @@ def _inject_wp_featured_image(content: str, media: dict) -> str:
 async def _build_payload(db, article: Article, version: ArticleVersion, client: WordPressClient,
                          status: str) -> dict:
     from app.services import article_template
+    from app.services.related_posts import ensure_related_for_publish
 
     media = await _upload_featured_image(db, article, client)
     media_id = media["id"]
 
     content = _inject_wp_featured_image(_render_content(version), media)
-    content = article_template.inject_related_into_html(
-        content, getattr(article, "related_posts", None) or []
-    )
+    # Always aim for 4 related cards (manual + YARPP + local CF fill) and
+    # inject the CF gallery so theme YARPP (often only 2) is hidden.
+    related = await ensure_related_for_publish(db, article, client, limit=4)
+    content = article_template.inject_related_into_html(content, related)
 
     # Categories: always EXPERIENCE + any selected/suggested product categories
     # (multiple allowed, e.g. EXPERIENCE + 建材 + ペアコイル).
@@ -341,7 +343,7 @@ async def handle_wordpress_publish(db, job: Job, ctx: dict | None = None) -> dic
         wordpress_post_id=article.wordpress_post_id,
         article_id=article.id,
         title=version.title,
-        content=version.full_text,
+        content=version.body or version.full_text,
         published_at=article.published_at,
     )
     await db.flush()
@@ -392,6 +394,28 @@ async def handle_wordpress_sync(db, job: Job, ctx: dict | None = None) -> dict:
     return {"synced": total, "sites": len([s for s in sites if s])}
 
 
+# --------------------------------------------------------------------------
+# Restore CF articles from published WordPress EXPERIENCE posts
+# --------------------------------------------------------------------------
+async def handle_wordpress_import(db, job: Job, ctx: dict | None = None) -> dict:
+    from app.services.wordpress_import import import_wordpress_articles
+
+    site_id = job.payload.get("wordpress_site_id")
+    download_images = bool(job.payload.get("download_images", True))
+    sync_corpus = bool(job.payload.get("sync_corpus", True))
+    max_posts = job.payload.get("max_posts")
+    include_drafts = bool(job.payload.get("include_drafts", True))
+    return await import_wordpress_articles(
+        db,
+        created_by=job.created_by,
+        wordpress_site_id=uuid.UUID(site_id) if site_id else None,
+        download_images=download_images,
+        sync_corpus=sync_corpus,
+        max_posts=int(max_posts) if max_posts is not None else None,
+        include_drafts=include_drafts,
+    )
+
+
 async def _upsert_corpus_entry(db, site: WordPressSite, *, wordpress_post_id: int,
                                article_id, title: str, content: str, published_at) -> None:
     result = await db.execute(
@@ -401,7 +425,7 @@ async def _upsert_corpus_entry(db, site: WordPressSite, *, wordpress_post_id: in
         )
     )
     corpus = result.scalar_one_or_none()
-    normalized = text_utils.normalize(content)
+    body_text, normalized = text_utils.prepare_corpus_content(content)
 
     if corpus is None:
         corpus = PublishedCorpus(
@@ -410,7 +434,7 @@ async def _upsert_corpus_entry(db, site: WordPressSite, *, wordpress_post_id: in
             wordpress_post_id=wordpress_post_id,
             article_id=article_id,
             title=title,
-            content=content,
+            content=body_text,
             normalized_content=normalized,
             published_at=published_at,
         )
@@ -418,10 +442,10 @@ async def _upsert_corpus_entry(db, site: WordPressSite, *, wordpress_post_id: in
         await db.flush()
     else:
         # Only re-embed when the content changed.
-        if corpus.content == content:
+        if corpus.content == body_text:
             return
         corpus.title = title
-        corpus.content = content
+        corpus.content = body_text
         corpus.normalized_content = normalized
         corpus.published_at = published_at
         await db.execute(
@@ -429,7 +453,10 @@ async def _upsert_corpus_entry(db, site: WordPressSite, *, wordpress_post_id: in
         )
         await db.flush()
 
-    chunks = text_utils.chunk_text(normalized)
+    paragraphs = text_utils.extract_body_paragraphs(body_text)
+    chunks = text_utils.paragraph_chunks(
+        [text_utils.normalize(p) for p in paragraphs if text_utils.strip_html(p)]
+    ) or text_utils.chunk_text(normalized)
     if not chunks:
         return
     vectors = await openai_client.embed(chunks)

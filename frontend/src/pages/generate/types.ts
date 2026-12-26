@@ -94,6 +94,20 @@ export const TOPIC_OPTIONS = [
 
 export type TopicId = (typeof TOPIC_OPTIONS)[number]['id']
 
+export function parseUserInstructions(raw: string | null | undefined): {
+  flags: Record<string, boolean>
+  freeText: string
+} {
+  if (!raw?.trim()) return { flags: {}, freeText: '' }
+  const parts = raw.split('【スタッフ自由記入】')
+  const freeText = parts.length > 1 ? parts.slice(1).join('【スタッフ自由記入】').trim() : ''
+  const flags: Record<string, boolean> = {}
+  for (const topic of TOPIC_OPTIONS) {
+    if (raw.includes(topic.label)) flags[topic.id] = true
+  }
+  return { flags, freeText }
+}
+
 export function buildUserInstructions(
   flags: Record<string, boolean>,
   freeText: string,

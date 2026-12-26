@@ -27,8 +27,8 @@ async def get_media(object_key: str) -> Response:
         content_type = "image/png"
     elif lower.endswith(".webp"):
         content_type = "image/webp"
-    elif lower.endswith(".gif"):
-        content_type = "image/gif"
+    elif lower.endswith(".heic") or lower.endswith(".heif"):
+        content_type = "image/heic"
 
     return Response(
         content=data,

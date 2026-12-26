@@ -7,11 +7,39 @@ https://www.buyersbox.co.jp/experience
 """
 from __future__ import annotations
 
-from typing import List, Optional
+import re
+from typing import Iterable, List, Optional
 
 from app.enums import ContentRuleType, RegenerationScope
 from app.models import ContentRule, Persona, Purchase, Store
 from app.services.article_template import effective_products
+
+# Same-industry terms that must not be contrasted as if they were different goods.
+WIRE_FAMILY = (
+    "電線",
+    "ケーブル",
+    "VVF",
+    "VCTF",
+    "IV",
+    "CV",
+    "ペアコイル",
+    "ネオコイル",
+    "コイル",
+)
+TOOL_FAMILY = ("工具", "ドリル", "インパクト", "電動工具", "バッテリー", "充電器")
+_CONTRAST_RE = re.compile(
+    r"(?:"
+    r"(?:電線|工具).{0,40}(?:だけじゃなく|イメージが強いかもしれませんが)"
+    r"|"
+    r"(?:電線や工具|工具や電線).{0,20}だけじゃなく"
+    r"|"
+    r"VVF[^<]{0,40}(?:多い|お持ち込み)[^<]{0,60}(?:VCTF|IV|CV|電線)"
+    r"|"
+    r"(?:VCTF|IV|CV)[^<]{0,40}(?:多い|お持ち込み)[^<]{0,60}VVF"
+    r")",
+    re.S,
+)
+_P_RE = re.compile(r"(<p[^>]*>)(.*?)(</p>)", re.I | re.S)
 
 ARTICLE_JSON_SCHEMA = (
     "Respond ONLY with JSON using exactly these keys: "
@@ -141,12 +169,12 @@ STYLE_EXAMPLE_GAL = """\
 STYLE_EXAMPLE_OJISAN = """\
 <p>どうも、パワトレおじさんです👨</p>
 <p>本日は苗穂店にて、<strong>矢崎のVCTFケーブル 2×0.75</strong>を買取させていただきました⚡</p>
-<p>VVFケーブルのお持ち込みが多い当店ですが、こういう<strong>VCTFケーブル</strong>ももちろん大歓迎です😊</p>
+<p>パワトレではVVFをはじめ、<strong>VCTF・IV・CVなど電線全般</strong>を買取しています😊</p>
 <p>私は勝手に「包まれ系電線」なんて呼んでるんですが、この丸っこい見た目、なんだか安心感があるんですよね（笑）</p>
 <p>なんとも言えない手触りの梱包紙で、結構好きですね。</p>
 <p>札幌市東区でVCTFケーブル買取・電線買取ならパワトレ苗穂店へ！<br />
 矢崎はもちろん、VVF・IV・CV・LANケーブルなど各種電線を積極買取中です。</p>
-<p>「VVFじゃないから売れないかな？」と思っている電線こそ、一度お持ちください。一本一本しっかり査定させていただきます👍</p>"""
+<p>余っている電線やケーブルがあれば、一本一本しっかり査定させていただきます👍</p>"""
 
 STYLE_EXAMPLE_SOKUHOU = """\
 <p><strong>KENWOOD（ケンウッド） カーナビ MDV-D612W</strong></p>
@@ -182,6 +210,125 @@ def _persona_intro(key: str, cfg: dict) -> str:
     return cfg.get("persona_intro") or "こんにちは～🙋‍♀️パワトレギャルです💕"
 
 
+def _blob(*parts: object) -> str:
+    return " ".join(str(p) for p in parts if p)
+
+
+def _in_family(text: str, family: Iterable[str]) -> bool:
+    return any(term in (text or "") for term in family)
+
+
+def _staff_free_text(raw: Optional[str]) -> str:
+    """Extract the staff free-text block from combined user_instructions."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    marker = "【スタッフ自由記入】"
+    if marker in text:
+        return text.split(marker, 1)[1].strip()
+    # Legacy / plain instructions without the marker still count as free text
+    # when no checkbox-topic header is present.
+    if "【本文に織り交ぜる追加ネタ" in text:
+        return ""
+    return text
+
+
+def _overlap_rule_lines() -> List[str]:
+    return [
+        "## 同義カテゴリ（対比禁止）",
+        "- 「電線」と「VVFケーブル／VCTF／IV／CV／ケーブル」は同じ商品群。別物として対比しない。",
+        "- 禁止例：『パワトレは電線や工具だけじゃなく、VVFケーブルも買取しています』",
+        "- 禁止例：『VVFのお持ち込みが多いですが、VCTFも大歓迎』のように同群内を対比する文",
+        "- 良い例：『パワトレではVVFをはじめ、電線全般を買取しています』",
+        "- 「工具だけじゃなくインパクトも」のような同カテゴリ対比も禁止。",
+    ]
+
+
+def _common_prompt_blocks(rules: List[ContentRule]) -> List[str]:
+    """Admin-managed common prompts. Keep them from flattening persona voice."""
+    common = _rules_by_type(rules, ContentRuleType.COMMON_PROMPT)
+    if not common:
+        return []
+    lines = [
+        "## 共通プロンプト（全人格共通・管理画面）",
+        "優先順位: 事実・禁止／必須ルール（共通） ＞ 人格の口調・構成・冒頭定型。",
+        "共通プロンプトは口調・段落構成・冒頭の決まり文句・絵文字の使い方を上書きしない。",
+        "人格ごとの書き方の差（ギャル／おじさん／速報）を均さないこと。",
+        "共通は守るべきルールのみ。長い作文指示や全記事同一テンプレ化は禁止。",
+        "共通にスタイル指示が含まれていても無視し、人格側の文体を維持すること。",
+    ]
+    for i, item in enumerate(common, 1):
+        lines.append(f"{i}. {item}")
+    return lines
+
+
+def _expand_category_paragraph(category: str, *, wire_family: bool, tool_family: bool) -> str:
+    if wire_family:
+        return (
+            "4. 電線買取をアピールしてよい。"
+            "ただし『電線や工具のイメージが…』『だけじゃなく』で"
+            f"「{category}」を別物のように対比しない。"
+            "『パワトレではVVFをはじめ電線全般を買取しています』のように同義語として書く。"
+        )
+    if tool_family:
+        return (
+            "4. 工具買取をアピールしてよい。"
+            "工具カテゴリ内の商品を『工具だけじゃなく〜も買取』と対比しない。"
+        )
+    return (
+        f'4. 「パワトレは電線や工具のイメージが強いかもしれませんが、'
+        f'<strong>{category}も買取しています！</strong>」に近い文'
+        "（カテゴリが電線・工具そのものの場合は自然に言い換える）"
+    )
+
+
+def scrub_redundant_contrast(
+    body: str,
+    *,
+    category: str = "",
+    product_name: str = "",
+    extra_text: str = "",
+) -> str:
+    """Rewrite same-family contrast sentences the model still emits.
+
+    Family detection uses purchase product fields only (not the body), so
+    intentional contrasts like『電線や工具のイメージが…カーナビも』for non-wire
+    goods are left untouched.
+    """
+    if not body:
+        return body
+    blob = _blob(category, product_name, extra_text)
+    wire = _in_family(blob, WIRE_FAMILY)
+    tool = _in_family(blob, TOOL_FAMILY)
+    if not wire and not tool:
+        return body
+
+    replacement = (
+        "パワトレではVVFをはじめ、電線全般を買取しています！"
+        if wire
+        else "パワトレでは電動工具をはじめ、工具全般を買取しています！"
+    )
+
+    def _sub(match: re.Match[str]) -> str:
+        inner = match.group(2)
+        if not _CONTRAST_RE.search(inner):
+            return match.group(0)
+        # Keep cross-category contrasts (電線 vs カーナビ etc.).
+        other_goods = not _in_family(inner, WIRE_FAMILY if wire else TOOL_FAMILY) and any(
+            k in inner
+            for k in ("カーナビ", "カー用品", "電化製品", "家電", "建材", "金物")
+        )
+        if other_goods:
+            return match.group(0)
+        if wire:
+            return f"{match.group(1)}{replacement}{match.group(3)}"
+        if tool:
+            return f"{match.group(1)}{replacement}{match.group(3)}"
+        return match.group(0)
+
+    return _P_RE.sub(_sub, body)
+
+
 def _competitor_brands(category: str) -> str:
     cat = category or ""
     if any(k in cat for k in ("ナビ", "カー", "電化")):
@@ -193,9 +340,14 @@ def _competitor_brands(category: str) -> str:
     return "各メーカー"
 
 
-def build_buyersbox_system_prompt(cfg: dict, persona: Optional[Persona]) -> str:
+def build_buyersbox_system_prompt(
+    cfg: dict,
+    persona: Optional[Persona],
+    rules: Optional[List[ContentRule]] = None,
+) -> str:
     key = _persona_key(persona, cfg)
     intro = _persona_intro(key, cfg)
+    common_blocks = _common_prompt_blocks(rules or [])
 
     parts = [
         "あなたは札幌の買取店「パワフルトレードセンター（通称パワトレ）」の",
@@ -213,8 +365,14 @@ def build_buyersbox_system_prompt(cfg: dict, persona: Optional[Persona]) -> str:
         "- HTMLは <p> / <br /> / <strong> のみ。見出し・リスト・リンク禁止。",
         "- 電話番号・LINE・店舗住所・VVF価格・フッターは本文に入れない（システム側が付与）。",
         "- 強調したい商品名・キーフレーズは <strong>…</strong> で囲む。",
+        "- 【スタッフ自由記入】がある場合はその内容を本文に必ず残す（個人的な話・雑談も可）。",
+        "",
+        *_overlap_rule_lines(),
         "",
     ]
+    if common_blocks:
+        parts.extend(common_blocks)
+        parts.append("")
 
     if key == "gal":
         parts += [
@@ -264,6 +422,9 @@ def build_buyersbox_user_prompt(
     user_instructions: Optional[str] = None,
     regeneration_instruction: Optional[str] = None,
     previous_body: Optional[str] = None,
+    regeneration_scope: Optional[RegenerationScope] = None,
+    target_section: Optional[str] = None,
+    similar_articles: Optional[List[dict]] = None,
 ) -> str:
     key = _persona_key(persona, cfg)
     label = cfg.get("label", "")
@@ -278,8 +439,12 @@ def build_buyersbox_user_prompt(
     model = primary["model_number"]
     category = (primary["category"] or product or "商品").strip()
     condition = primary["condition"]
-    brands = _competitor_brands(category)
+    brands = _competitor_brands(_blob(category, product, model))
     store_call = f"{label}店" if label else "当店"
+    family_blob = _blob(category, product, model, maker, purchase.category, purchase.product_name)
+    wire_family = _in_family(family_blob, WIRE_FAMILY)
+    tool_family = _in_family(family_blob, TOOL_FAMILY)
+    regenerating = regeneration_scope is not None
 
     # Exact product phrase used in the purchase announcement.
     product_phrase_parts = [p for p in (maker, product) if p]
@@ -317,6 +482,11 @@ def build_buyersbox_user_prompt(
     if multi:
         lines.append("\n## 買取商品リスト（複数）")
         lines.append("今回はまとめ買取です。以下すべての商品に自然に触れてください。")
+        lines.append(
+            "画像に複数規格が写っている場合（例：2×1.6mm と 3×1.6mm）は、"
+            "メーカー名・商品名・各個数をすべて判定結果どおり本文に反映する。"
+            "1商品だけ紹介して他を省略しない。"
+        )
         for i, pr in enumerate(products, 1):
             seg = " ".join(
                 x for x in (pr["manufacturer"], pr["product_name"], pr["model_number"]) if x
@@ -325,52 +495,118 @@ def build_buyersbox_user_prompt(
             extra = f' / 状態:{pr["condition"]}' if pr["condition"] else ""
             lines.append(f"{i}. {seg or pr['category'] or '商品'}{q}{extra}")
 
-    lines.append("\n## 必須の段落構成（この順で 5〜7 の <p>）")
-    if multi:
-        lines.append(
-            "※ 複数商品のため、②では代表商品ではなく『まとめてお売りいただいた』旨を述べ、"
-            "続く段落で各商品を1〜2文ずつ自然に紹介する（型番の羅列にしない）。"
-        )
-    if key == "sokuhou":
-        lines.append(f'1. <p><strong>{bold_phrase or product_phrase}</strong></p>')
-        lines.append(
-            f'2. <p>🚗【買取速報】パワフルトレードセンター{store_call}より！</p>'
-        )
-        cond = f"✨<strong>{condition}</strong>✨で" if condition else ""
-        lines.append(
-            f'3. 「本日は、{product_phrase}を{cond}買取させていただきました！」'
-        )
-    else:
-        lines.append(f'1. 冒頭の自己紹介（システム指定どおり）')
-        lines.append(
-            f'2. 「本日は{store_call}にて、<strong>{product_phrase}</strong>を'
-            f'{qty}{unit}買取させていただきました」＋絵文字1つ'
-        )
-        if condition:
-            lines.append(f'   （状態が分かる場合は自然に「{condition}」と触れてよい）')
+    lines.append("")
+    lines.extend(_overlap_rule_lines())
 
-    lines.append("3. 商品に紐づく短い人間味コメント（1〜2文）。スペック羅列は禁止。")
-    lines.append(
-        f'4. 「パワトレは電線や工具のイメージが強いかもしれませんが、'
-        f'<strong>{category}も買取しています！</strong>」に近い文'
-        "（カテゴリが電線・工具そのものの場合は自然に言い換える）"
-    )
-    if area:
+    free_text_early = _staff_free_text(user_instructions or purchase.user_instructions)
+
+    if regenerating:
+        lines.append("\n## 再生成時の構成")
+        lines.append("前回本文の段落構成を優先する。スタッフが削除した文は復活させない。")
         lines.append(
-            f'5. 「{area}で{category}買取ならパワトレへ📍」＋'
-            f'「{maker or "当メーカー"}をはじめ、{brands}も大歓迎」'
+            "特に『電線や工具だけじゃなく〜も買取』『イメージが強いかもしれませんが〜も買取』"
+            "のような同義対比文を、削除済みなら再挿入しない。"
         )
-    lines.append(
-        "6. 締め："
-        "「新品・未使用品はもちろん、余剰在庫や倉庫整理品 / 状態の良い中古もお気軽に」"
-        "のいずれか近い表現。お持ち込みありがとうで終えてよい。"
-    )
+        if free_text_early:
+            lines.append(
+                "再生成でも【スタッフ自由記入】の内容は落とさない。"
+                "前回本文に無い場合は専用段落を追加して反映する。"
+            )
+    else:
+        lines.append("\n## 必須の段落構成（この順で 5〜7 の <p>）")
+        if multi:
+            lines.append(
+                "※ 複数商品のため、②では代表商品だけでなく『まとめてお売りいただいた』旨を述べ、"
+                "続く段落で各商品のメーカー名・商品名（規格含む）・個数に触れる文章を必ず生成する"
+                "（型番の羅列にしない。1商品だけ書いて他を省略しない）。"
+            )
+        if key == "sokuhou":
+            lines.append(f'1. <p><strong>{bold_phrase or product_phrase}</strong></p>')
+            lines.append(
+                f'2. <p>🚗【買取速報】パワフルトレードセンター{store_call}より！</p>'
+            )
+            cond = f"✨<strong>{condition}</strong>✨で" if condition else ""
+            lines.append(
+                f'3. 「本日は、{product_phrase}を{cond}買取させていただきました！」'
+            )
+            if free_text_early:
+                lines.append(
+                    "4. 【スタッフ自由記入】の内容を必ず1段落で反映"
+                    "（個人的な話・雑談・現場のひとこと。省略禁止）。"
+                )
+                lines.append(
+                    _expand_category_paragraph(
+                        category, wire_family=wire_family, tool_family=tool_family
+                    ).replace("4. ", "5. ", 1)
+                )
+                next_n = 6
+            else:
+                lines.append(
+                    _expand_category_paragraph(
+                        category, wire_family=wire_family, tool_family=tool_family
+                    )
+                )
+                next_n = 5
+        else:
+            lines.append("1. 冒頭の自己紹介（システム指定どおり）")
+            lines.append(
+                f'2. 「本日は{store_call}にて、<strong>{product_phrase}</strong>を'
+                f'{qty}{unit}買取させていただきました」＋絵文字1つ'
+            )
+            if condition:
+                lines.append(f'   （状態が分かる場合は自然に「{condition}」と触れてよい）')
+
+            if free_text_early:
+                lines.append(
+                    "3. 【スタッフ自由記入】の内容を必ず1段落で反映"
+                    "（個人的な話・雑談・現場のひとこと。省略禁止。商品紹介の直後に置く）。"
+                )
+                lines.append("4. 商品に紐づく短い人間味コメント（1〜2文）。スペック羅列は禁止。")
+                lines.append(
+                    _expand_category_paragraph(
+                        category, wire_family=wire_family, tool_family=tool_family
+                    ).replace("4. ", "5. ", 1)
+                )
+                next_n = 6
+            else:
+                lines.append("3. 商品に紐づく短い人間味コメント（1〜2文）。スペック羅列は禁止。")
+                lines.append(
+                    _expand_category_paragraph(
+                        category, wire_family=wire_family, tool_family=tool_family
+                    )
+                )
+                next_n = 5
+        if area:
+            lines.append(
+                f'{next_n}. 「{area}で{category}買取ならパワトレへ📍」＋'
+                f'「{maker or "当メーカー"}をはじめ、{brands}も大歓迎」'
+            )
+            next_n += 1
+        lines.append(
+            f"{next_n}. 締め："
+            "「新品・未使用品はもちろん、余剰在庫や倉庫整理品 / 状態の良い中古もお気軽に」"
+            "のいずれか近い表現。お持ち込みありがとうで終えてよい。"
+        )
 
     lines.append("\n## 品質チェック")
     lines.append("- 入力にない型番・数量・状態を追加していないか")
     lines.append("- 電話番号 / LINE / 定型フッターを本文に入れていないか")
     lines.append("- 例文のコピペではなく、今回の商品向けに言い換えたか")
     lines.append("- 類似記事と表現が丸かぶりしない程度に新鮮な言い回しか")
+    if _staff_free_text(user_instructions or purchase.user_instructions):
+        lines.append(
+            "- 【スタッフ自由記入】の内容が本文のどこか1段落以上に残っているか（最重要）"
+        )
+
+    common_blocks = _common_prompt_blocks(rules)
+    if common_blocks:
+        lines.append("")
+        lines.extend(common_blocks)
+
+    brand = _rules_by_type(rules, ContentRuleType.BRAND_RULE)
+    if brand:
+        lines.append("\n## ブランド共通ルール")
+        lines.extend(f"- {b}" for b in brand)
 
     prohibited = _rules_by_type(rules, ContentRuleType.PROHIBITED_WORD)
     if prohibited:
@@ -382,20 +618,66 @@ def build_buyersbox_user_prompt(
         lines.extend(f"- {c}" for c in contexts)
 
     combined = user_instructions or purchase.user_instructions
+    free_text = _staff_free_text(combined)
     if combined:
-        lines.append("\n## スタッフ追加指示（優先）")
+        lines.append("\n## スタッフ追加指示（最優先・省略禁止）")
         lines.append(combined)
         if "【本文に織り交ぜる追加ネタ" in combined:
             lines.append(
                 "チェック済みの追加ネタは本文の自然な流れの中に短く織り交ぜること。"
                 "商品紹介が主役であり、ネタで本文を埋め尽くさないこと。"
             )
+        if free_text:
+            lines.append(
+                "【スタッフ自由記入】は本文に必ず反映すること（省略・無視・『雰囲気だけ』の置き換え禁止）。"
+                "買取データに無い個人的な話・雑談・感想・現場のひとことでも、"
+                "スタッフが書いた内容は使える事実として1段落以上で自然に書く。"
+                "価格・電話番号・LINE・保証・査定額だけは書かない。"
+                "チェック済みネタより自由記入を優先して残すこと。"
+            )
+            lines.append("自由記入の原文（言い回しは整えてよいが意味は落とさない）:")
+            lines.append(free_text)
+
+    if similar_articles:
+        lines.append("\n## 類似しやすい過去記事（構成・表現の重複を避ける）")
+        lines.append(
+            "以下は同一業種・近い商品の公開記事です。"
+            "商品スペック等の事実は今回の買取データのみを使い、"
+            "スタッフ自由記入の内容は除外せず本文に残すこと。"
+            "言い回し・段落構成・締めの型をコピーしないこと。"
+        )
+        for i, item in enumerate(similar_articles, 1):
+            score_pct = int((item.get("score") or 0) * 100)
+            lines.append(f"{i}. [{score_pct}%類似] {item.get('title', '')}")
+            if item.get("preview"):
+                lines.append(f"   抜粋: {item['preview']}")
+
+    if regeneration_scope:
+        lines.append("\n## 再生成範囲")
+        lines.append(_regeneration_directive(regeneration_scope, target_section))
+        if regeneration_scope == RegenerationScope.SECTION and target_section and previous_body:
+            from app.services import text_utils
+
+            indices = [
+                int(x.strip())
+                for x in str(target_section).split(",")
+                if x.strip().isdigit()
+            ]
+            paragraphs = text_utils.extract_body_paragraphs(previous_body)
+            if indices:
+                lines.append(
+                    "次の段落のみ言い回しを大きく変えて書き換えること。"
+                    "それ以外の段落は前回と同一の文言を維持。"
+                )
+                for idx in indices:
+                    if 0 <= idx < len(paragraphs):
+                        lines.append(f"- 段落{idx + 1}: {paragraphs[idx][:220]}")
 
     if regeneration_instruction:
         lines.append("\n## 再生成の指示")
         lines.append(regeneration_instruction)
     if previous_body:
-        lines.append("\n## 前回本文（丸写し禁止・差異を出せ）")
+        lines.append("\n## 前回本文（削除した文は復活させない。丸写しも禁止）")
         lines.append(previous_body[:2500])
 
     from app.services.wordpress_categories import allowed_category_prompt_list
@@ -420,7 +702,10 @@ def _regeneration_directive(scope: RegenerationScope, target_section: Optional[s
         RegenerationScope.FULL: "Regenerate the entire article with fresh wording.",
         RegenerationScope.TITLE: "Regenerate ONLY the title; keep other fields consistent.",
         RegenerationScope.INTRODUCTION: "Regenerate ONLY the introduction.",
-        RegenerationScope.SECTION: f"Regenerate ONLY the section: {target_section}.",
+        RegenerationScope.SECTION: (
+            f"Regenerate ONLY the specified paragraph(s): {target_section}. "
+            "Return the full body HTML with unchanged paragraphs kept verbatim."
+        ),
         RegenerationScope.DIFFERENT_TONE: "Rewrite the article using a clearly different tone.",
         RegenerationScope.MORE_DIFFERENT: (
             "Rewrite the article to be substantially different in structure and "

@@ -15,6 +15,7 @@ import {
   retryWordpress,
   searchArticles,
   syncWordpressCorpus,
+  importWordpressArticles,
   triggerSimilarityCheck,
   updateWordpressSite,
 } from './api'
@@ -237,6 +238,19 @@ export default function OpsPanel({ token, stores, onOpenArticle }: Props) {
             onClick={() => void runJob('コーパス同期', () => syncWordpressCorpus(token))}
           >
             WordPressコーパス同期
+          </button>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void runJob('WP記事取り込み', () =>
+                importWordpressArticles(token, { downloadImages: true, syncCorpus: false }),
+              )
+            }
+            style={{ marginLeft: 8 }}
+          >
+            WordPress記事を再取り込み
           </button>
         </>
       )}

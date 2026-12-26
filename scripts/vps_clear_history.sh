@@ -1,44 +1,15 @@
 #!/bin/bash
-# Clear operational history on CORE FIGHTER VPS DB.
-# Keeps: users, stores, wordpress_sites, personas, content_rules
+# DISABLED — do not wipe production article/purchase history.
+#
+# This script previously TRUNCATE'd articles, purchases, jobs, logs, corpus, etc.
+# That caused client-visible data loss (e.g. pre-2026-09-05 articles).
+# Clearing operational history is permanently blocked.
+#
+# If you truly need a wipe for a disposable env, do it manually with an
+# explicit SQL session after taking a backup — do not re-enable this script.
 set -euo pipefail
-cd /home/admin/Corefighter
 
-echo "=== Before ==="
-docker compose exec -T db psql -U corefighter -d corefighter -c \
-  "SELECT relname AS tbl, n_live_tup AS rows FROM pg_stat_user_tables ORDER BY n_live_tup DESC;"
-
-echo "=== Truncating history tables ==="
-docker compose exec -T db psql -U corefighter -d corefighter <<'SQL'
-BEGIN;
-TRUNCATE TABLE
-  corpus_embeddings,
-  published_corpus,
-  similarity_results,
-  activity_logs,
-  jobs,
-  article_versions,
-  articles,
-  purchase_products,
-  purchase_images,
-  purchases
-RESTART IDENTITY CASCADE;
-COMMIT;
-SQL
-
-echo "=== Flush Redis job queue ==="
-docker compose exec -T redis redis-cli FLUSHDB || true
-
-echo "=== After ==="
-docker compose exec -T db psql -U corefighter -d corefighter -c \
-  "SELECT relname AS tbl, n_live_tup AS rows FROM pg_stat_user_tables ORDER BY n_live_tup DESC;"
-
-echo "=== Kept seed config ==="
-docker compose exec -T db psql -U corefighter -d corefighter -c \
-  "SELECT 'users' AS t, count(*) FROM users
-   UNION ALL SELECT 'stores', count(*) FROM stores
-   UNION ALL SELECT 'wordpress_sites', count(*) FROM wordpress_sites
-   UNION ALL SELECT 'personas', count(*) FROM personas
-   UNION ALL SELECT 'content_rules', count(*) FROM content_rules;"
-
-echo "Done."
+echo "REFUSED: scripts/vps_clear_history.sh is disabled."
+echo "It will not truncate articles, purchases, jobs, or related tables."
+echo "Production history must not be cleared by this script."
+exit 1

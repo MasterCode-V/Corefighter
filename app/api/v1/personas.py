@@ -5,7 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 
-from app.core.deps import CurrentUser, DBSession, require_manager
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids, require_manager
 from app.enums import UserRole
 from app.models import Persona
 from app.schemas.persona import PersonaCreate, PersonaRead, PersonaUpdate
@@ -21,10 +21,10 @@ async def list_personas(
     if not include_inactive:
         stmt = stmt.where(Persona.is_active.is_(True))
     if current_user.role != UserRole.ADMIN:
-        if current_user.store_id:
-            # Global personas + the user's own store personas.
+        allowed_stores = accessible_store_ids(current_user) or set()
+        if allowed_stores:
             stmt = stmt.where(
-                or_(Persona.store_id.is_(None), Persona.store_id == current_user.store_id)
+                or_(Persona.store_id.is_(None), Persona.store_id.in_(allowed_stores))
             )
         # An explicit allowlist on the account narrows this further.
         allowed = [p.id for p in current_user.allowed_personas]

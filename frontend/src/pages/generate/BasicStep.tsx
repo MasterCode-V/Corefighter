@@ -353,7 +353,7 @@ export default function BasicStep({
         </button>
         <button
           type="button"
-          className="cf-btn cf-btn--outline cf-btn--lg"
+          className="cf-btn cf-btn--gold cf-btn--lg"
           onClick={onSaveDraft}
           disabled={busy}
         >

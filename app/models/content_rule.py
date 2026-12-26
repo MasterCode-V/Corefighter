@@ -25,6 +25,7 @@ class ContentRule(UUIDMixin, TimestampMixin, Base):
     rule_type: Mapped[ContentRuleType] = mapped_column(
         SAEnum(ContentRuleType, name="content_rule_type"), nullable=False
     )
-    value: Mapped[str] = mapped_column(String(512), nullable=False)
+    # TEXT so COMMON_PROMPT entries can be a few paragraphs long.
+    value: Mapped[str] = mapped_column(Text, nullable=False)
     note: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

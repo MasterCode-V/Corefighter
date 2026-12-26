@@ -161,17 +161,7 @@ async def seed() -> None:
                 db.add(Persona(**pdata))
                 logger.info("Created persona %s", pdata["name"])
             else:
-                # Refresh tone/prompts so style updates apply to existing installs.
-                row = (
-                    await db.execute(
-                        select(Persona).where(
-                            Persona.name == pdata["name"], Persona.store_id.is_(None)
-                        )
-                    )
-                ).scalar_one()
-                for k, v in pdata.items():
-                    setattr(row, k, v)
-                logger.info("Updated persona %s", pdata["name"])
+                logger.info("Persona already exists, keeping custom settings: %s", pdata["name"])
 
         # ---- Common brand rules ----
         rule_result = await db.execute(select(ContentRule).limit(1))

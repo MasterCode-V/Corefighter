@@ -11,7 +11,7 @@ import {
   type Store,
   type User,
 } from './api'
-import { useRoute } from './lib/router'
+import { useRoute, scrollPageToTop } from './lib/router'
 import { explainWorkflowError, roleLabel } from './lib/format'
 import AdminPage from './pages/AdminPage'
 import ArticleListPage from './pages/ArticleListPage'
@@ -31,6 +31,16 @@ export default function App() {
   const [wpCategories, setWpCategories] = useState<Array<{ id: number; name: string }>>([])
   const [bootError, setBootError] = useState('')
   const [route, navigate] = useRoute()
+
+  useEffect(() => {
+    if (typeof window.history.scrollRestoration !== 'undefined') {
+      window.history.scrollRestoration = 'manual'
+    }
+  }, [])
+
+  useEffect(() => {
+    scrollPageToTop()
+  }, [token, user, route])
 
   const loadStores = useCallback(async () => {
     if (!token) return
@@ -96,6 +106,7 @@ export default function App() {
     localStorage.setItem(TOKEN_KEY, result.access_token)
     setBootError('')
     setToken(result.access_token)
+    scrollPageToTop()
   }
 
   function logout() {

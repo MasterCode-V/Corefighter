@@ -7,15 +7,22 @@ export type PersonaBrief = {
   name: string
 }
 
+export type StoreBrief = {
+  id: string
+  name: string
+}
+
 export type User = {
   id: string
   email: string
   full_name: string
   role: string
   store_id: string | null
+  store_ids?: string[]
   is_active?: boolean
   created_at?: string
   allowed_personas?: PersonaBrief[]
+  allowed_stores?: StoreBrief[]
 }
 
 export type Store = {
@@ -313,6 +320,55 @@ export async function deletePersona(token: string, id: string) {
   return parse<void>(res)
 }
 
+export type ContentRule = {
+  id: string
+  rule_type: string
+  value: string
+  note?: string
+  store_id?: string | null
+  is_active?: boolean
+  created_at?: string
+}
+
+export async function listContentRules(token: string, ruleType?: string) {
+  const qs = ruleType ? `?rule_type=${encodeURIComponent(ruleType)}` : ''
+  const res = await fetch(`${API}/content-rules${qs}`, { headers: authHeaders(token) })
+  return parse<ContentRule[]>(res)
+}
+
+export async function createContentRule(
+  token: string,
+  data: { rule_type: string; value: string; note?: string; store_id?: string | null },
+) {
+  const res = await fetch(`${API}/content-rules`, {
+    method: 'POST',
+    headers: jsonHeaders(token),
+    body: JSON.stringify(data),
+  })
+  return parse<ContentRule>(res)
+}
+
+export async function updateContentRule(
+  token: string,
+  id: string,
+  data: { value?: string; note?: string; is_active?: boolean },
+) {
+  const res = await fetch(`${API}/content-rules/${id}`, {
+    method: 'PATCH',
+    headers: jsonHeaders(token),
+    body: JSON.stringify(data),
+  })
+  return parse<ContentRule>(res)
+}
+
+export async function deleteContentRule(token: string, id: string) {
+  const res = await fetch(`${API}/content-rules/${id}`, {
+    method: 'DELETE',
+    headers: authHeaders(token),
+  })
+  return parse<void>(res)
+}
+
 export async function listUsers(token: string) {
   const res = await fetch(`${API}/users`, { headers: authHeaders(token) })
   return parse<User[]>(res)
@@ -326,6 +382,7 @@ export async function createUser(
     full_name?: string
     role?: string
     store_id?: string | null
+    store_ids?: string[]
     allowed_persona_ids?: string[]
   },
 ) {
@@ -344,6 +401,7 @@ export async function updateUser(
     full_name?: string
     role?: string
     store_id?: string | null
+    store_ids?: string[]
     is_active?: boolean
     password?: string
     allowed_persona_ids?: string[]
@@ -494,17 +552,25 @@ export async function analyzeImages(token: string, purchaseId: string) {
     : new Error('画像解析の開始に失敗しました')
 }
 
+export async function savePurchaseStock(token: string, purchaseId: string) {
+  const res = await fetch(`${API}/purchases/${purchaseId}/stock`, {
+    method: 'POST',
+    headers: authHeaders(token),
+  })
+  return parse<{ article_id: string; purchase_id: string }>(res)
+}
+
 export async function generateArticle(
   token: string,
   purchaseId: string,
   userInstructions?: string,
 ) {
-  const q = userInstructions
-    ? `?user_instructions=${encodeURIComponent(userInstructions)}`
-    : ''
-  const res = await fetch(`${API}/purchases/${purchaseId}/generate${q}`, {
+  const res = await fetch(`${API}/purchases/${purchaseId}/generate`, {
     method: 'POST',
-    headers: authHeaders(token),
+    headers: jsonHeaders(token),
+    body: JSON.stringify({
+      user_instructions: userInstructions?.trim() ? userInstructions : null,
+    }),
   })
   return parse<{ job_id: string; job_type: string; status: string }>(res)
 }
@@ -699,17 +765,74 @@ export async function syncWordpressCorpus(token: string) {
   return parse<{ job_id: string; job_type: string; status: string }>(res)
 }
 
+export async function importWordpressArticles(
+  token: string,
+  options?: { downloadImages?: boolean; syncCorpus?: boolean },
+) {
+  const q = new URLSearchParams()
+  if (options?.downloadImages === false) q.set('download_images', 'false')
+  if (options?.syncCorpus) q.set('sync_corpus', 'true')
+  const suffix = q.toString() ? `?${q}` : ''
+  const res = await fetch(`${API}/wordpress/import-articles${suffix}`, {
+    method: 'POST',
+    headers: authHeaders(token),
+  })
+  return parse<{ job_id: string; job_type: string; status: string }>(res)
+}
+
 export async function regenerateArticle(
   token: string,
   articleId: string,
   instruction?: string,
+  options?: { scope?: string; target_section?: string },
 ) {
   const res = await fetch(`${API}/articles/${articleId}/regenerate`, {
     method: 'POST',
     headers: jsonHeaders(token),
-    body: JSON.stringify({ scope: 'FULL', instruction: instruction || null }),
+    body: JSON.stringify({
+      scope: options?.scope || 'FULL',
+      instruction: instruction || null,
+      target_section: options?.target_section || null,
+    }),
   })
   return parse<{ job_id: string; job_type: string; status: string }>(res)
+}
+
+export type SimilarityResultRow = {
+  id: string
+  similarity_score: number
+  semantic_score: number
+  text_score: number
+  passed: boolean
+  most_similar: Array<{ title?: string; score?: number }>
+  repeated_sections: Array<Record<string, unknown>>
+  created_at: string
+}
+
+export async function listSimilarityResults(token: string, articleId: string) {
+  const res = await fetch(`${API}/articles/${articleId}/similarity`, {
+    headers: authHeaders(token),
+  })
+  return parse<SimilarityResultRow[]>(res)
+}
+
+export type SimilarityConfig = {
+  method: string
+  embedding_model: string
+  embedding_dimensions: number
+  threshold: number
+  threshold_note: string
+  formula: string
+  semantic: Record<string, string>
+  text: Record<string, string>
+  excluded_from_comparison: string[]
+  comparison_scope: string
+  high_similarity_paragraphs: string
+}
+
+export async function getSimilarityConfig(token: string) {
+  const res = await fetch(`${API}/similarity/config`, { headers: authHeaders(token) })
+  return parse<SimilarityConfig>(res)
 }
 
 export type DashboardSummary = {

@@ -27,6 +27,23 @@ user_personas = Table(
     ),
 )
 
+user_stores = Table(
+    "user_stores",
+    Base.metadata,
+    Column(
+        "user_id",
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "store_id",
+        PG_UUID(as_uuid=True),
+        ForeignKey("stores.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
 
 class User(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "users"
@@ -39,13 +56,29 @@ class User(UUIDMixin, TimestampMixin, Base):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    # Store-scoped users (managers / staff) belong to a single store.
+    # Primary store (legacy single-store field; also first of allowed_stores).
     store_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("stores.id", ondelete="SET NULL"), nullable=True
     )
     store: Mapped[Optional["Store"]] = relationship(back_populates="users")  # noqa: F821
 
+    # Extra / all assigned stores for multi-store staff (no admin access).
+    allowed_stores: Mapped[List["Store"]] = relationship(  # noqa: F821
+        secondary=user_stores, lazy="selectin"
+    )
+
     # Personas this account may write with. Empty list = every active persona.
     allowed_personas: Mapped[List["Persona"]] = relationship(  # noqa: F821
         secondary=user_personas, lazy="selectin"
     )
+
+    @property
+    def store_ids(self) -> List[uuid.UUID]:
+        """All store IDs this user may access (primary first)."""
+        ids: List[uuid.UUID] = []
+        if self.store_id:
+            ids.append(self.store_id)
+        for store in self.allowed_stores or []:
+            if store.id not in ids:
+                ids.append(store.id)
+        return ids

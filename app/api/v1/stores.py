@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from pydantic import BaseModel
 
-from app.core.deps import CurrentUser, DBSession, ensure_store_access, require_admin
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids, ensure_store_access, require_admin
 from app.core.security import encrypt_secret
 from app.enums import UserRole
 from app.models import Store, WordPressSite
@@ -52,8 +52,11 @@ async def list_stores(db: DBSession, current_user: CurrentUser) -> list[Store]:
     stmt = select(Store).order_by(Store.sort_order, Store.name)
     if current_user.role != UserRole.ADMIN:
         stmt = stmt.where(Store.is_active.is_(True))
-    if current_user.role != UserRole.ADMIN and current_user.store_id:
-        stmt = stmt.where(Store.id == current_user.store_id)
+    allowed = accessible_store_ids(current_user)
+    if allowed is not None:
+        if not allowed:
+            return []
+        stmt = stmt.where(Store.id.in_(allowed))
     result = await db.execute(stmt)
     return list(result.scalars().all())
 

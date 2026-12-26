@@ -34,11 +34,57 @@ async def _get_handler(job_type: JobType):
         JobType.WORDPRESS_UPDATE: handlers.handle_wordpress_update,
         JobType.WORDPRESS_PUBLISH: handlers.handle_wordpress_publish,
         JobType.WORDPRESS_SYNC: handlers.handle_wordpress_sync,
+        JobType.WORDPRESS_IMPORT: handlers.handle_wordpress_import,
     }.get(job_type)
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+OPENAI_CREDIT_EXHAUSTED_MESSAGE = (
+    "AI（OpenAI）のAPI利用クレジットの残高が切れています。"
+    "OpenAIの請求設定でクレジットを追加してから、再度お試しください。"
+)
+OPENAI_RATE_LIMIT_MESSAGE = (
+    "AI（OpenAI）へのアクセスが一時的に集中しています。"
+    "しばらく時間をおいてから、再度お試しください。"
+)
+
+
+def _root_exception(exc: BaseException) -> BaseException:
+    """Unwrap tenacity RetryError / exception chains to the original error."""
+    seen: set[int] = set()
+    current: BaseException = exc
+    while id(current) not in seen:
+        seen.add(id(current))
+        last_attempt = getattr(current, "last_attempt", None)
+        if last_attempt is not None:
+            try:
+                inner = last_attempt.exception()
+            except Exception:  # noqa: BLE001
+                inner = None
+            if inner is not None:
+                current = inner
+                continue
+        if current.__cause__ is not None:
+            current = current.__cause__
+            continue
+        break
+    return current
+
+
+def describe_job_error(exc: BaseException) -> tuple[str, bool]:
+    """Return (staff-facing error text, should_retry)."""
+    root = _root_exception(exc)
+    raw = f"{type(exc).__name__}: {exc}"
+    root_text = f"{type(root).__name__} {getattr(root, 'code', '') or ''} {root}"
+
+    if "insufficient_quota" in root_text or "credit_balance_exhausted" in root_text:
+        return OPENAI_CREDIT_EXHAUSTED_MESSAGE, False
+    if type(root).__name__ == "RateLimitError":
+        return OPENAI_RATE_LIMIT_MESSAGE, True
+    return raw, True
 
 
 async def process_job(ctx: dict, job_id: str) -> dict:
@@ -82,15 +128,17 @@ async def process_job(ctx: dict, job_id: str) -> dict:
         except Exception as exc:  # noqa: BLE001 - jobs must never crash the worker
             await db.rollback()
             job = await db.get(Job, uuid.UUID(job_id))
-            error_text = f"{type(exc).__name__}: {exc}"
-            logger.exception("Job %s (%s) failed: %s", job_id, job.job_type.value, error_text)
+            raw_text = f"{type(exc).__name__}: {exc}"
+            error_text, retryable = describe_job_error(exc)
+            log_text = error_text if error_text == raw_text else f"{error_text} [{raw_text}]"
+            logger.exception("Job %s (%s) failed: %s", job_id, job.job_type.value, raw_text)
 
-            if job.attempts < job.max_attempts:
+            if retryable and job.attempts < job.max_attempts:
                 job.status = JobStatus.RETRYING
                 job.error = error_text
                 await write_log(
                     db, level=LogLevel.WARNING, category=job.job_type.value,
-                    message=f"Retrying ({job.attempts}/{job.max_attempts}): {error_text}",
+                    message=f"Retrying ({job.attempts}/{job.max_attempts}): {log_text}",
                     article_id=job.article_id, job_id=job.id,
                 )
                 await db.commit()
@@ -108,7 +156,7 @@ async def process_job(ctx: dict, job_id: str) -> dict:
             await _on_final_failure(db, job)
             await write_log(
                 db, level=LogLevel.ERROR, category=job.job_type.value,
-                message=f"Job failed permanently: {error_text}",
+                message=f"Job failed permanently: {log_text}",
                 article_id=job.article_id, job_id=job.id,
             )
             await db.commit()

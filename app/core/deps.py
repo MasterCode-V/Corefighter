@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, AsyncGenerator
+from typing import Annotated, Optional, Set
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -66,11 +65,19 @@ require_admin = require_roles(UserRole.ADMIN)
 require_manager = require_roles(UserRole.ADMIN, UserRole.STORE_MANAGER)
 
 
-def ensure_store_access(user: User, store_id: uuid.UUID) -> None:
-    """Store-scoped users may only touch their own store; admins see everything."""
+def accessible_store_ids(user: User) -> Optional[Set[uuid.UUID]]:
+    """Store IDs the user may access. ``None`` means all stores (admin)."""
     if user.role == UserRole.ADMIN:
+        return None
+    return set(user.store_ids)
+
+
+def ensure_store_access(user: User, store_id: uuid.UUID) -> None:
+    """Store-scoped users may only touch assigned stores; admins see everything."""
+    allowed = accessible_store_ids(user)
+    if allowed is None:
         return
-    if user.store_id != store_id:
+    if store_id not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="この店舗のデータにアクセスする権限がありません",

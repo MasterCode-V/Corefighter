@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import logo from '../assets/logo-navy.png'
+import { BrandLogo } from './BrandLogo'
 import { ChevronLeft, ChevronRight } from './Icons'
 
 /* ------------------------------------------------------------------ header */
@@ -73,7 +73,7 @@ export function AppHeader({
       <HeaderDeco />
       <div className="cf-header__inner">
         <button className="cf-logo" type="button" onClick={onHome} title="記事一覧へ">
-          <img src={logo} alt="CORE FIGHTER" />
+          <BrandLogo height="40px" />
         </button>
         <div className="cf-header__right">
           <span className="cf-header__account">{accountLabel}</span>

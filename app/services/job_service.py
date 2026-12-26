@@ -28,6 +28,7 @@ QUEUE_FOR_TYPE = {
     JobType.WORDPRESS_UPDATE: "wordpress",
     JobType.WORDPRESS_PUBLISH: "wordpress",
     JobType.WORDPRESS_SYNC: "wordpress",
+    JobType.WORDPRESS_IMPORT: "wordpress",
 }
 
 

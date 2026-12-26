@@ -4,14 +4,14 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.enums import ContentRuleType
 
 
 class ContentRuleBase(BaseModel):
     rule_type: ContentRuleType
-    value: str
+    value: str = Field(..., min_length=1, max_length=4000)
     note: str = ""
     store_id: Optional[uuid.UUID] = None
 
@@ -21,7 +21,7 @@ class ContentRuleCreate(ContentRuleBase):
 
 
 class ContentRuleUpdate(BaseModel):
-    value: Optional[str] = None
+    value: Optional[str] = Field(None, min_length=1, max_length=4000)
     note: Optional[str] = None
     is_active: Optional[bool] = None
 

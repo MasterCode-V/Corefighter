@@ -2,9 +2,23 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List
+from typing import Any, List
 
 from pydantic import BaseModel, ConfigDict
+
+
+class SimilarityConfigRead(BaseModel):
+    method: str
+    embedding_model: str
+    embedding_dimensions: int
+    threshold: float
+    threshold_note: str
+    formula: str
+    semantic: dict[str, Any]
+    text: dict[str, Any]
+    excluded_from_comparison: List[str]
+    comparison_scope: str
+    high_similarity_paragraphs: str
 
 
 class SimilarityResultRead(BaseModel):

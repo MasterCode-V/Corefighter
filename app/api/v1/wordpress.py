@@ -8,9 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from sqlalchemy.orm import selectinload
-
-from app.core.deps import CurrentUser, DBSession, ensure_store_access, get_arq, require_admin
+from app.core.deps import CurrentUser, DBSession, accessible_store_ids, ensure_store_access, get_arq, require_admin
 from app.core.security import decrypt_secret
 from app.enums import ArticleStatus, JobType, UserRole
 from app.integrations.wordpress_client import WordPressClient, WordPressError
@@ -77,8 +75,12 @@ async def list_wordpress_tags(
     if store_id:
         ensure_store_access(current_user, store_id)
         stmt = stmt.where(WordPressSite.store_id == store_id)
-    elif current_user.role != UserRole.ADMIN and current_user.store_id:
-        stmt = stmt.where(WordPressSite.store_id == current_user.store_id)
+    else:
+        allowed = accessible_store_ids(current_user)
+        if allowed is not None:
+            if not allowed:
+                return []
+            stmt = stmt.where(WordPressSite.store_id.in_(allowed))
     site = (await db.execute(stmt.limit(1))).scalar_one_or_none()
     if not site:
         return []
@@ -120,107 +122,46 @@ async def related_posts(
 ) -> List[RelatedPost]:
     """Return up to ``limit`` related articles (default 4).
 
-    Prefer manually saved selections when present. Otherwise use WordPress YARPP
-    (when a WP post id exists) and fall back to recent published CORE FIGHTER
-    articles so the editor can still preview four cards.
+    Prefer manually saved selections when present, then pad with WordPress
+    YARPP and recent published CORE FIGHTER articles so the editor / publish
+    path can always show a full gallery.
     """
+    from app.services.related_posts import resolve_related_posts
+
     article = await db.get(Article, article_id)
     if not article:
         raise HTTPException(status_code=404, detail="記事が見つかりません")
     ensure_store_access(current_user, article.store_id)
 
-    manual = list(article.related_posts or [])
-    if manual:
-        items: List[RelatedPost] = []
-        for row in manual[:limit]:
-            aid = row.get("article_id")
-            try:
-                article_uuid = uuid.UUID(str(aid)) if aid else None
-            except (TypeError, ValueError):
-                article_uuid = None
-            items.append(
-                RelatedPost(
-                    id=row.get("id"),
-                    article_id=article_uuid,
-                    title=row.get("title") or "",
-                    link=row.get("link") or "",
-                    date=row.get("date") or "",
-                    thumbnail=row.get("thumbnail"),
-                    score=row.get("score"),
-                )
-            )
-        return items
-
-    items = []
-    if article.wordpress_post_id:
-        site = await _resolve_site(db, article)
-        if site:
-            client = WordPressClient(
-                site.base_url, site.username, decrypt_secret(site.encrypted_app_password)
-            )
-            try:
-                raw = await client.get_related_posts(article.wordpress_post_id, limit=limit)
-                items = [RelatedPost(**row) for row in client.normalize_related(raw)]
-            except WordPressError:
-                items = []
-
-    if len(items) < limit:
-        items.extend(await _local_related(db, article, limit - len(items), items))
-    return items[:limit]
-
-
-async def _local_related(
-    db,
-    article: Article,
-    limit: int,
-    already: List[RelatedPost],
-) -> List[RelatedPost]:
-    if limit <= 0:
-        return []
-    taken_links = {r.link for r in already if r.link}
-    taken_ids = {r.id for r in already if r.id}
-    stmt = (
-        select(Article)
-        .options(selectinload(Article.current_version))
-        .where(
-            Article.id != article.id,
-            Article.status == ArticleStatus.PUBLISHED,
+    client = None
+    site = await _resolve_site(db, article)
+    if site:
+        client = WordPressClient(
+            site.base_url, site.username, decrypt_secret(site.encrypted_app_password)
         )
-        .order_by(Article.updated_at.desc())
-        .limit(limit + 8)
+
+    resolved = await resolve_related_posts(
+        db, article, client=client, limit=limit, prefer_manual=True
     )
-    rows = list((await db.execute(stmt)).scalars().all())
-    same = [a for a in rows if a.store_id == article.store_id]
-    others = [a for a in rows if a.store_id != article.store_id]
-    out: List[RelatedPost] = []
-    for a in same + others:
-        title = (a.current_version.title if a.current_version else "") or ""
-        link = a.published_url or ""
-        if not title:
-            continue
-        if link and link in taken_links:
-            continue
-        if a.wordpress_post_id and a.wordpress_post_id in taken_ids:
-            continue
-        date = ""
-        if a.published_at:
-            date = a.published_at.isoformat()
-        elif a.updated_at:
-            date = a.updated_at.isoformat()
-        out.append(
+    items: List[RelatedPost] = []
+    for row in resolved:
+        aid = row.get("article_id")
+        try:
+            article_uuid = uuid.UUID(str(aid)) if aid else None
+        except (TypeError, ValueError):
+            article_uuid = None
+        items.append(
             RelatedPost(
-                id=a.wordpress_post_id,
-                article_id=a.id,
-                title=title,
-                link=link,
-                date=date,
-                thumbnail=None,
-                score=None,
+                id=row.get("id"),
+                article_id=article_uuid,
+                title=row.get("title") or "",
+                link=row.get("link") or "",
+                date=row.get("date") or "",
+                thumbnail=row.get("thumbnail"),
+                score=row.get("score"),
             )
         )
-        if len(out) >= limit:
-            break
-    return out
+    return items
 
 
 @router.post("/{article_id}/draft", response_model=JobCreatedResponse,
@@ -317,6 +258,44 @@ async def sync_corpus(
     job = await job_service.create_job(
         db, arq, job_type=JobType.WORDPRESS_SYNC, created_by=current_user.id,
         payload={"wordpress_site_id": str(wordpress_site_id) if wordpress_site_id else None},
+    )
+    await db.commit()
+    return JobCreatedResponse(job_id=job.id, job_type=job.job_type, status=job.status)
+
+
+@router.post(
+    "/import-articles",
+    response_model=JobCreatedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_admin)],
+)
+async def import_wordpress_articles(
+    db: DBSession,
+    current_user: CurrentUser,
+    arq: ArqDep,
+    wordpress_site_id: Optional[uuid.UUID] = None,
+    download_images: bool = Query(True),
+    sync_corpus: bool = Query(False),
+) -> JobCreatedResponse:
+    """Re-create CF articles from published WordPress EXPERIENCE posts.
+
+    Use after a history wipe so the article list / dashboard show WP posts again.
+    Idempotent for posts that already have ``articles.wordpress_post_id``.
+    """
+    if wordpress_site_id:
+        site = await db.get(WordPressSite, wordpress_site_id)
+        if not site:
+            raise HTTPException(status_code=404, detail="WordPress接続設定が見つかりません")
+    job = await job_service.create_job(
+        db,
+        arq,
+        job_type=JobType.WORDPRESS_IMPORT,
+        created_by=current_user.id,
+        payload={
+            "wordpress_site_id": str(wordpress_site_id) if wordpress_site_id else None,
+            "download_images": download_images,
+            "sync_corpus": sync_corpus,
+        },
     )
     await db.commit()
     return JobCreatedResponse(job_id=job.id, job_type=job.job_type, status=job.status)

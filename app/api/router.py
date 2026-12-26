@@ -10,6 +10,7 @@ from app.api.v1 import (
     personas,
     purchase_methods,
     purchases,
+    similarity,
     stores,
     users,
     wordpress,
@@ -26,6 +27,7 @@ api_router.include_router(personas.router, prefix="/personas", tags=["personas"]
 api_router.include_router(content_rules.router, prefix="/content-rules", tags=["content-rules"])
 api_router.include_router(purchases.router, prefix="/purchases", tags=["purchases"])
 api_router.include_router(articles.router, prefix="/articles", tags=["articles"])
+api_router.include_router(similarity.router, prefix="/similarity", tags=["similarity"])
 api_router.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
 api_router.include_router(wordpress.router, prefix="/wordpress", tags=["wordpress"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])

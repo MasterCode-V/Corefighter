@@ -131,8 +131,14 @@ class WordPressClient:
         return await self._request("POST", f"/posts/{post_id}", json=payload)
 
     async def list_posts(
-        self, status: str = "publish", page: int = 1, per_page: int = 50,
+        self,
+        status: str = "publish",
+        page: int = 1,
+        per_page: int = 50,
         modified_after: Optional[str] = None,
+        categories: Optional[List[int]] = None,
+        author: Optional[int] = None,
+        author_name: Optional[str] = None,
     ) -> tuple[list, int]:
         params: dict[str, Any] = {
             "status": status, "page": page, "per_page": per_page,
@@ -140,6 +146,12 @@ class WordPressClient:
         }
         if modified_after:
             params["modified_after"] = modified_after
+        if categories:
+            params["categories"] = ",".join(str(c) for c in categories)
+        if author is not None:
+            params["author"] = str(author)
+        if author_name:
+            params["author_name"] = author_name
         url = self._rest_url("/wp/v2/posts", params)
         headers = {**self._headers, **self._auth_headers()}
         async with httpx.AsyncClient(timeout=60.0) as client:

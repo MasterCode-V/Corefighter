@@ -48,6 +48,16 @@ html,
 body,
 #root {
   min-height: 100%;
+  width: 100%;
+  max-width: 100%;
+  /* Safari < 16 lacks overflow: clip; hidden prevents horizontal bounce overflow */
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+html {
+  /* iOS Safari address-bar / notch safe layout */
+  height: -webkit-fill-available;
 }
 
 body {
@@ -58,6 +68,11 @@ body {
   font-size: 14px;
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* Keep content clear of iPhone home indicator / notch when installed or landscape */
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 button,
@@ -127,6 +142,7 @@ a {
   height: 40px;
   width: auto;
   margin-bottom: 4px; /* clears the deco stripes running along the header base */
+  image-rendering: auto;
 }
 
 .cf-header__right {
@@ -294,6 +310,8 @@ a {
   max-width: var(--page-max);
   margin: 0 auto;
   padding: 18px 20px 72px;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .cf-page--wide {
@@ -310,6 +328,8 @@ a {
   padding: 14px 20px;
   display: flex;
   justify-content: flex-end;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .cf-topaction--onwhite {
@@ -324,6 +344,8 @@ a {
   border-radius: var(--radius);
   box-shadow: var(--shadow-card);
   padding: 20px 22px 24px;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .cf-panel + .cf-panel {
@@ -483,6 +505,8 @@ a {
 .cf-field {
   display: block;
   margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .cf-field__label {
@@ -586,10 +610,190 @@ a {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.cf-daterange span {
+.cf-daterange__item {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.cf-daterange__label {
+  display: none;
+  font-size: 11px;
+  font-weight: 700;
   color: var(--muted);
+}
+
+.cf-daterange__sep {
+  flex: none;
+  color: var(--muted);
+  padding: 0 2px;
+}
+
+.cf-daterange .cf-input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Normalized date field — Chrome-style on iOS Safari and Android */
+.cf-date-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cf-date-wrap .cf-input--date {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding-right: 36px;
+  min-height: 38px;
+  line-height: 1.4;
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--panel);
+}
+
+.cf-date-wrap .cf-input--date::-webkit-calendar-picker-indicator {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 44px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cf-date-wrap__placeholder {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #b6bfcd;
+  font-size: 13px;
+  pointer-events: none;
+  line-height: 1;
+}
+
+.cf-date-wrap__icon {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  color: var(--navy-ink);
+}
+
+.cf-date-wrap .cf-input--date::-webkit-datetime-edit {
+  padding: 0;
+  margin: 0;
+}
+
+.cf-date-wrap .cf-input--date::-webkit-datetime-edit-fields-wrapper {
+  padding: 0;
+}
+
+.cf-date-wrap .cf-input--date::-webkit-datetime-edit-text,
+.cf-date-wrap .cf-input--date::-webkit-datetime-edit-month-field,
+.cf-date-wrap .cf-input--date::-webkit-datetime-edit-day-field,
+.cf-date-wrap .cf-input--date::-webkit-datetime-edit-year-field {
+  padding: 0;
+  color: var(--navy-ink);
+}
+
+.cf-date-wrap .cf-input--date::-webkit-date-and-time-value {
+  text-align: left;
+}
+
+.cf-date-wrap .cf-input--date.cf-input--date-empty::-webkit-datetime-edit {
+  opacity: 0;
+}
+
+.cf-search-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  margin-top: 4px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cf-search-footer__dates {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.cf-search-footer__actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding-bottom: 2px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+@media (min-width: 901px) {
+  .cf-search-footer {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 10px 22px;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 900px) {
+  .cf-daterange {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .cf-daterange__sep {
+    display: none;
+  }
+
+  .cf-daterange__label {
+    display: block;
+  }
+
+  .cf-daterange__item {
+    flex: none;
+    width: 100%;
+  }
+
+  .cf-search-footer__actions {
+    justify-content: stretch;
+  }
+
+  .cf-search-footer__actions .cf-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
 }
 
 /* --------------------------------------------------------------- buttons */
@@ -800,6 +1004,8 @@ a {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
   margin-bottom: 16px;
+  width: 100%;
+  min-width: 0;
 }
 
 .cf-storechip {
@@ -884,6 +1090,7 @@ a {
 }
 
 .cf-card__thumb {
+  position: relative;
   flex: none;
   width: 132px;
   min-height: 148px;
@@ -898,9 +1105,13 @@ a {
 }
 
 .cf-card__thumb img {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
 }
 
 .cf-card__main {
@@ -1251,12 +1462,20 @@ a {
 
 /* ---------------------------------------------------------------- tables */
 
+.cf-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .cf-table {
   width: 100%;
   border-collapse: collapse;
   border: 1px solid var(--line);
   border-radius: 6px;
   overflow: hidden;
+  table-layout: auto;
 }
 
 .cf-table thead th {
@@ -1419,12 +1638,56 @@ a {
 
 .cf-split {
   display: grid;
-  grid-template-columns: 40% 1fr;
+  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
   gap: 18px;
 }
 
+.cf-split > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .cf-split--narrow-left {
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+}
+
+.cf-split--narrow-left > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cf-admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.cf-admin-head .cf-subcard__title {
+  margin: 0;
+}
+
+.cf-admin-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.cf-page--admin .cf-subcard,
+.cf-page--list .cf-panel {
+  min-width: 0;
+}
+
+.cf-page--admin,
+.cf-page--list {
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* --------------------------------------------------------------- banners */
@@ -1472,10 +1735,17 @@ a {
 
 .cf-login {
   min-height: 100vh;
+  min-height: 100dvh;
+  min-height: -webkit-fill-available;
   display: grid;
   place-items: center;
   background: var(--bg);
   padding: 24px;
+  padding-top: max(24px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .cf-login__card {
@@ -1486,12 +1756,22 @@ a {
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(16, 30, 66, 0.05);
   padding: 34px 30px 40px;
+  box-sizing: border-box;
+}
+
+.cf-login__logo-wrap {
+  display: block;
+  width: min(260px, 84%);
+  margin: 8px auto 26px;
 }
 
 .cf-login__logo {
   display: block;
-  width: 210px;
-  margin: 8px auto 26px;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  object-fit: contain;
+  -webkit-user-drag: none;
 }
 
 .cf-login__card .cf-field {
@@ -1501,6 +1781,7 @@ a {
 .cf-login__card .cf-input {
   padding: 10px 12px;
   border-radius: 6px;
+  font-size: 16px; /* iOS Safari: avoid auto-zoom on focus */
 }
 
 .cf-login__submit {
@@ -2185,15 +2466,10 @@ a {
 
   .cf-modal,
   .cf-modal--wide {
-    width: calc(100vw - 24px);
-    max-width: calc(100vw - 24px);
+    /* Avoid 100vw — Safari includes scrollbar / rubber-band and causes side overflow */
+    width: calc(100% - 24px);
+    max-width: calc(100% - 24px);
     margin: 12px;
-  }
-
-  .cf-table {
-    display: block;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 }
 
@@ -2213,8 +2489,15 @@ a {
   }
 
   .cf-logo img {
-    height: 30px;
+    height: 32px;
+    width: auto;
+    max-width: min(160px, 52%);
     margin-bottom: 2px;
+    object-fit: contain;
+  }
+
+  .cf-login__logo-wrap {
+    width: min(280px, 88%);
   }
 
   .cf-header__account {
@@ -2267,11 +2550,37 @@ a {
   .cf-page,
   .cf-page--wide,
   .cf-page--narrow {
-    padding: 12px 12px 28px;
+    padding: 10px 10px 28px;
+    width: 100%;
+    max-width: 100%;
   }
 
   .cf-topaction {
-    padding: 10px 12px 0;
+    padding: 10px 10px 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .cf-header__inner {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .cf-storechips {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .cf-storechip {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .cf-panel {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   .cf-topaction .cf-btn {
@@ -2309,13 +2618,163 @@ a {
   }
 
   .cf-daterange {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
-    gap: 8px;
+    gap: 10px;
+    width: 100%;
   }
 
-  .cf-daterange span {
+  .cf-daterange__sep {
     display: none;
+  }
+
+  .cf-daterange__label {
+    display: block;
+  }
+
+  .cf-daterange__item {
+    flex: none;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .cf-search-footer {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    width: 100%;
+  }
+
+  .cf-search-footer__actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .cf-search-footer__actions .cf-btn {
+    width: 100%;
+    max-width: 100%;
+    justify-content: center;
+    box-sizing: border-box;
+  }
+
+  .cf-page--list .cf-panel {
+    padding: 14px 10px;
+    overflow-x: hidden;
+    overflow-x: clip;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .cf-page--list .cf-search-footer__dates,
+  .cf-page--list .cf-daterange,
+  .cf-page--list .cf-daterange__item,
+  .cf-page--list .cf-date-wrap,
+  .cf-page--list .cf-date-wrap .cf-input--date,
+  .cf-page--list .cf-search-footer__actions {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .cf-page--list .cf-date-wrap .cf-input--date {
+    font-size: 16px;
+  }
+
+  .cf-admin-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cf-admin-head .cf-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .cf-admin-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cf-admin-actions .cf-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .cf-page--admin .cf-table .cf-col-narrow {
+    width: 64px;
+    white-space: nowrap;
+  }
+
+  .cf-page--admin .cf-table--accounts {
+    min-width: 520px;
+  }
+
+  .cf-page--admin .cf-panel {
+    padding: 14px 10px;
+  }
+
+  .cf-page--admin .cf-subcard {
+    padding: 12px 10px;
+  }
+
+  .cf-page--admin .cf-table-wrap {
+    margin: 0 -2px;
+  }
+
+  .cf-page--admin .cf-table {
+    table-layout: fixed;
+    min-width: 0;
+  }
+
+  .cf-page--admin .cf-table thead th {
+    white-space: normal;
+    padding: 8px 8px;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .cf-page--admin .cf-table tbody td {
+    padding: 8px 8px;
+    font-size: 12px;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .cf-page--admin .cf-table .cf-col-action {
+    width: 40px;
+    padding-left: 4px;
+    padding-right: 4px;
+    text-align: center;
+  }
+
+  .cf-page--admin .cf-table .cf-col-name {
+    width: 38%;
+  }
+
+  .cf-page--admin .cf-table .cf-col-linked {
+    width: auto;
+  }
+
+  .cf-page--admin .cf-table__cellflex {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .cf-page--admin .cf-table__avatar {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+  }
+
+  .cf-page--admin .cf-input,
+  .cf-page--admin .cf-select,
+  .cf-page--admin .cf-textarea,
+  .cf-page--list .cf-input,
+  .cf-page--list .cf-select {
+    max-width: 100%;
   }
 
   .cf-resultbar {
@@ -2334,11 +2793,13 @@ a {
 
   .cf-storechips {
     gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .cf-storechip {
-    flex: 1 1 calc(50% - 8px);
+    flex: none;
     min-width: 0;
+    width: 100%;
     justify-content: space-between;
   }
 
@@ -2354,7 +2815,12 @@ a {
 
   .cf-card__thumb {
     width: 100%;
-    height: 160px;
+    min-height: 0;
+    height: 180px;
+  }
+
+  .cf-login__logo-wrap {
+    width: min(280px, 88%);
   }
 
   .cf-card__main {
@@ -2445,7 +2911,10 @@ a {
     margin: 0;
     border-radius: 12px 12px 0 0;
     max-height: min(92vh, 100%);
+    max-height: min(92dvh, 100%);
     overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
   }
 
   .cf-modal__actions {
@@ -2490,6 +2959,114 @@ a {
 
   .cf-pager button {
     min-width: 36px;
+  }
+}
+
+/* ------------------------------------------------------------ Safari / iOS */
+/* Extra hardening for WebKit mobile (iPhone Safari / ホーム画面に追加). */
+
+@supports (-webkit-touch-callout: none) {
+  .cf-header {
+    padding-top: env(safe-area-inset-top, 0px);
+    height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  }
+
+  .cf-header__inner {
+    height: var(--header-h);
+  }
+
+  /* Prevent iOS Safari auto-zoom on focus (requires >= 16px) */
+  @media (max-width: 900px) {
+    .cf-input,
+    .cf-select,
+    .cf-textarea,
+    .cf-date-wrap .cf-input--date,
+    input.cf-input,
+    select.cf-select,
+    textarea.cf-textarea {
+      font-size: 16px !important;
+    }
+  }
+
+  /* Date field: iOS native control can ignore width without these */
+  .cf-date-wrap {
+    overflow: hidden;
+  }
+
+  .cf-date-wrap .cf-input--date {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Safari often paints native date chrome wider than the box */
+  .cf-date-wrap .cf-input--date::-webkit-date-and-time-value {
+    text-align: left;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .cf-page--list,
+  .cf-page--admin,
+  .cf-page--narrow,
+  .cf-page--wide {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  .cf-actionrow,
+  .cf-btnrow,
+  .cf-product__head,
+  .cf-card__actions,
+  .cf-search-footer__actions {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .cf-logo img {
+    max-width: min(160px, 52%);
+    height: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Full-bleed content after login on small phones (Safari + Chrome) */
+  .cf-page,
+  .cf-page--wide,
+  .cf-page--narrow,
+  .cf-page--list,
+  .cf-page--admin,
+  .cf-topaction {
+    width: 100%;
+    max-width: 100%;
+    margin-left: 0;
+    margin-right: 0;
+    box-sizing: border-box;
+  }
+
+  .cf-product,
+  .cf-summary,
+  .cf-actionrow {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .cf-inline-field {
+    min-width: 0;
+  }
+
+  .cf-inline-field .cf-input,
+  .cf-inline-field .cf-select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
   }
 }
 

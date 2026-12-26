@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import logo from '../assets/logo-navy.png'
 import { explainWorkflowError } from '../lib/format'
+import { LoginLogo } from '../ui/BrandLogo'
 import { Banner } from '../ui/Layout'
 
 export default function LoginPage({
@@ -29,7 +29,7 @@ export default function LoginPage({
   return (
     <div className="cf-login">
       <form className="cf-login__card" onSubmit={submit}>
-        <img className="cf-login__logo" src={logo} alt="CORE FIGHTER" />
+        <LoginLogo />
         {error && <Banner kind="error">{error}</Banner>}
         <label className="cf-field">
           <span className="cf-field__label">メールアドレス</span>
@@ -39,7 +39,7 @@ export default function LoginPage({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             autoComplete="username"
-            placeholder="admin@hprn.jp"
+            placeholder="admin@ssdgn.info"
             required
           />
         </label>

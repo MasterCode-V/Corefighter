@@ -9,6 +9,13 @@ import RichTextEditor from '../../ui/RichTextEditor'
 const SIMILARITY_WARN_AT = 0.5
 const MAX_RELATED = 4
 
+export type HighSimilarityParagraph = {
+  index: number
+  score: number
+  preview?: string
+  matched_title?: string
+}
+
 export type ArticleEditState = {
   title: string
   body: string
@@ -29,6 +36,15 @@ function splitList(value: string): string[] {
     .split(/[,、]/)
     .map((s) => s.trim())
     .filter(Boolean)
+}
+
+/** Convert bare newlines to <br /> while keeping existing break tags. */
+function newlinesToBr(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '<br />')
+    .replace(/<br \/>\s*(?:\r\n|\r|\n)/g, '<br />')
+    .replace(/(?:\r\n|\r|\n)\s*<br \/>/g, '<br />')
+    .replace(/\r\n|\r|\n/g, '<br />')
 }
 
 function relatedKey(post: RelatedPost): string {
@@ -58,7 +74,10 @@ export default function ArticleStep({
   onSaveRelated,
   onClearRelatedManual,
   onSave,
+  onSimilarityCheck,
   onRegenerate,
+  onRegenerateParagraphs,
+  highSimilarityParagraphs = [],
   onBack,
   onSaveDraft,
   onPublish,
@@ -85,7 +104,10 @@ export default function ArticleStep({
   onSaveRelated: () => void
   onClearRelatedManual: () => void
   onSave: () => void
+  onSimilarityCheck: () => void
   onRegenerate: (instruction: string) => void
+  onRegenerateParagraphs?: (indices: number[]) => void
+  highSimilarityParagraphs?: HighSimilarityParagraph[]
   onBack: () => void
   onSaveDraft: () => void
   onPublish: () => void
@@ -192,6 +214,32 @@ export default function ArticleStep({
           <Banner kind="info">
             既存記事との類似率が {Math.round((similarity ?? 0) * 100)}%
             と高めです。このまま公開もできますが、本文の再生成をおすすめします。
+            {highSimilarityParagraphs.length > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontWeight: 700, marginBottom: 4 }}>類似の高い段落</div>
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {highSimilarityParagraphs.map((p) => (
+                    <li key={p.index}>
+                      段落{p.index + 1}（{Math.round(p.score * 100)}%）
+                      {p.preview ? ` — ${p.preview}` : ''}
+                    </li>
+                  ))}
+                </ul>
+                {onRegenerateParagraphs && (
+                  <button
+                    type="button"
+                    className="cf-btn cf-btn--gold cf-btn--sm"
+                    style={{ marginTop: 10 }}
+                    disabled={busy}
+                    onClick={() =>
+                      onRegenerateParagraphs(highSimilarityParagraphs.map((p) => p.index))
+                    }
+                  >
+                    類似の高い段落のみ再生成
+                  </button>
+                )}
+              </div>
+            )}
           </Banner>
         )}
 
@@ -208,6 +256,15 @@ export default function ArticleStep({
               類似率 {Math.round(similarity * 100)}%
             </span>
           )}
+          <button
+            type="button"
+            className="cf-btn cf-btn--outline cf-btn--sm"
+            style={{ marginLeft: 8 }}
+            onClick={onSimilarityCheck}
+            disabled={busy}
+          >
+            類似率を再チェック
+          </button>
         </Section>
 
         <Section num={2} label={mode === 'preview' ? '本文プレビュー' : '本文の編集'}>
@@ -222,7 +279,7 @@ export default function ArticleStep({
             <>
               <Field
                 label="本文（AI が書いた可変部分のみ）"
-                hint="固定の見出し・画像・フッターは保存時に自動で再構成されます。"
+                hint="改行は保存時に <br /> としてWordPressへ反映されます。既存の <br> も保持されます。"
               >
                 <textarea
                   className="cf-textarea"
@@ -231,6 +288,16 @@ export default function ArticleStep({
                   onChange={(e) => onEditChange({ body: e.target.value })}
                 />
               </Field>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="cf-btn cf-btn--outline cf-btn--sm"
+                  onClick={() => onEditChange({ body: newlinesToBr(edit.body) })}
+                  disabled={busy}
+                >
+                  改行を &lt;br&gt; に変換
+                </button>
+              </div>
               <Field label="抜粋（メタディスクリプション）">
                 <textarea
                   className="cf-textarea"
@@ -370,7 +437,7 @@ export default function ArticleStep({
         <Section
           num={4}
           label="関連記事"
-          note="最大4件。自動候補を使うか、WordPress公開済み記事から手動で選べます。手動選択は公開HTMLにも反映されます。"
+          note="最大4件。公開・更新時に不足分はYARPPとCORE FIGHTER公開記事から自動補完し、必ず4件のギャラリーをWordPressへ上書きします（テーマのYARPP表示は非表示になります）。"
         >
           <div className="cf-related-toolbar">
             <span className={`cf-badge ${relatedManual ? 'cf-badge--navyline' : 'cf-badge--gray'}`}>

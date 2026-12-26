@@ -32,6 +32,15 @@ export function TrashIcon({ size = 17, className }: IconProps) {
   )
 }
 
+export function CalendarIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size)} className={className} aria-hidden>
+      <rect x="4" y="5" width="16" height="15" rx="2" />
+      <path d="M8 3v4M16 3v4M4 10h16" />
+    </svg>
+  )
+}
+
 export function PlusIcon({ size = 14, className }: IconProps) {
   return (
     <svg {...base(size)} className={className} aria-hidden>
